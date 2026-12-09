@@ -13,6 +13,10 @@ npm test        # the core's tests
 npm run build   # type check, then a static build in dist/
 ```
 
+Every push to `main` runs the tests, builds, and deploys `dist/` to GitHub
+Pages (`.github/workflows/pages.yml`). The build uses a relative base, so it
+works at any path. One-time setup: Settings → Pages → Source: GitHub Actions.
+
 The method follows Paul Haeberli's Lamina (2004) and his US patent
 6,819,966, which lapsed in 2016. Nothing from that program is used here: the
 code is written from the published description and the papers below.
