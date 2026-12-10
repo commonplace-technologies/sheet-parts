@@ -109,8 +109,41 @@ function unroll(top: MeshTopology, tris: number[], s: Developable): { corners: V
             }
         }
     }
-    // Seams: chart edges whose two triangles disagree on a shared corner. The
-    // outline is every side with no neighbor in the chart, and both sides of a seam.
+    const bfs = layout(top, tris, index, coord as V2[]);
+    if (!dev.period || !bfs.seams.length) return { corners: coord.map((q) => dev.flat(q!)), ...bfs };
+    // A piece that wraps its axis is slit where the BFS met itself, which wanders across the mesh.
+    // Slit it instead along one generator: the angle the fewest triangles straddle, every corner
+    // at its angle from there, so the slit follows a straight line up to a triangle's width.
+    const bins = 360, count = new Int32Array(bins), th = new Map<number, number>();
+    const ang = (v: number): number => { let a = th.get(v); if (a === undefined) th.set(v, (a = raw(v)[0])); return a; };
+    for (const t of tris) {
+        const a0 = ang(m.tri[3 * t]), as = [a0, wrapNear(ang(m.tri[3 * t + 1]), a0, dev.period), wrapNear(ang(m.tri[3 * t + 2]), a0, dev.period)];
+        const lo = Math.min(...as), hi = Math.max(...as);
+        for (let b = Math.floor(((lo + Math.PI) / (2 * Math.PI)) * bins); b <= Math.floor(((hi + Math.PI) / (2 * Math.PI)) * bins); b++) count[((b % bins) + bins) % bins]++;
+    }
+    let cb = 0;
+    for (let b = 1; b < bins; b++) if (count[b] < count[cb]) cb = b;
+    const cutAt = -Math.PI + ((cb + 0.5) / bins) * 2 * Math.PI;
+    const gen: V2[] = new Array(3 * tris.length);
+    tris.forEach((t, i) => {
+        const q0 = raw(m.tri[3 * t]);
+        let a0 = q0[0]; while (a0 < cutAt) a0 += dev.period; while (a0 >= cutAt + dev.period) a0 -= dev.period;
+        for (let k = 0; k < 3; k++) {
+            const q = raw(m.tri[3 * t + k]);
+            let a = q[0]; while (a < cutAt) a += dev.period; while (a >= cutAt + dev.period) a -= dev.period;
+            // A triangle across the slit stays whole, on its first corner's side.
+            gen[3 * i + k] = [Math.abs(a - a0) > dev.period / 2 ? wrapNear(a, a0, dev.period) : a, q[1]];
+        }
+    });
+    const g = layout(top, tris, index, gen), corners = gen.map((q) => dev.flat(q));
+    const length = (ss: [number, number][]): number => ss.reduce((x, [a, b]) => x + Math.hypot(...(sub(vtx(m, a), vtx(m, b)) as [number, number, number])), 0);
+    if (length(g.seams) < length(bfs.seams) && !overlaps(corners, g.outline) && !stretched(top, tris, corners, s)) return { corners, ...g };
+    return { corners: coord.map((q) => dev.flat(q!)), ...bfs };
+}
+
+/** Seams (edges whose two triangles disagree on a shared corner) and the outline (every side with no neighbor in the piece, and both sides of a seam). */
+function layout(top: MeshTopology, tris: number[], index: Map<number, number>, coord: V2[]): { seams: [number, number][]; outline: boolean[] } {
+    const m = top.mesh;
     const seams: [number, number][] = [];
     const outline: boolean[] = new Array(3 * tris.length).fill(false);
     tris.forEach((t, i) => {
@@ -123,13 +156,13 @@ function unroll(top: MeshTopology, tris: number[], s: Developable): { corners: V
             for (let c = 0; c < 3; c++) {
                 const x = m.tri[3 * tris[j] + c];
                 if (x !== v && x !== w) continue;
-                const p = coord[3 * i + (x === v ? k : (k + 1) % 3)]!, q = coord[3 * j + c]!;
+                const p = coord[3 * i + (x === v ? k : (k + 1) % 3)], q = coord[3 * j + c];
                 if (Math.abs(p[0] - q[0]) > 1e-9) split = true;
             }
             if (split) { outline[3 * i + k] = true; if (tris[j] > t) seams.push([v, w]); }
         }
     });
-    return { corners: coord.map((q) => dev.flat(q!)), seams, outline };
+    return { seams, outline };
 }
 
 /**
