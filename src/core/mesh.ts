@@ -68,6 +68,13 @@ export function topology(mesh: TriMesh): MeshTopology {
 export const triNormal = (top: MeshTopology, t: number): V3 => [top.normal[3 * t], top.normal[3 * t + 1], top.normal[3 * t + 2]];
 
 /** Axis-aligned size of the mesh. */
+/** Turn a Y-up mesh (most scans, Blender and Meshlab exports) to Z-up: (x, y, z) to (x, −z, y), a proper rotation, so faces keep their sides. */
+export function yUpToZUp(mesh: TriMesh): TriMesh {
+    const pos = new Float64Array(mesh.pos.length);
+    for (let i = 0; i < pos.length; i += 3) { pos[i] = mesh.pos[i]; pos[i + 1] = -mesh.pos[i + 2]; pos[i + 2] = mesh.pos[i + 1]; }
+    return { pos, tri: mesh.tri };
+}
+
 export function bounds(mesh: TriMesh): { min: V3; max: V3; size: V3 } {
     const min: V3 = [Infinity, Infinity, Infinity], max: V3 = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < mesh.pos.length; i += 3) for (let k = 0; k < 3; k++) {

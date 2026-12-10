@@ -219,3 +219,33 @@ export function mergeSmall(top: MeshTopology, regions: Regions, minShare: number
     for (let t = 0; t < top.nT; t++) { if (!map.has(of[t])) map.set(of[t], map.size); of[t] = map.get(of[t])!; }
     return { of, count: map.size };
 }
+
+/**
+ * A color for each region, 0 to k − 1, so that regions sharing a border
+ * differ where k allows: greedy, most-bordered region first. A region whose
+ * neighbors already use every color takes the one they use least. Ties go
+ * to the color used least so far, which spreads the k colors evenly.
+ */
+export function colorRegions(top: MeshTopology, regions: Regions, k: number): Int32Array {
+    const n = regions.count;
+    const near: Set<number>[] = Array.from({ length: n }, () => new Set());
+    for (let h = 0; h < top.twin.length; h++) {
+        const tw = top.twin[h];
+        if (tw < 0) continue;
+        const a = regions.of[Math.floor(h / 3)], b = regions.of[Math.floor(tw / 3)];
+        if (a !== b) { near[a].add(b); near[b].add(a); }
+    }
+    const color = new Int32Array(n).fill(-1);
+    const total = new Array<number>(k).fill(0);
+    const order = [...Array(n).keys()].sort((a, b) => near[b].size - near[a].size || a - b);
+    for (const r of order) {
+        const used = new Array<number>(k).fill(0);
+        for (const q of near[r]) if (color[q] >= 0) used[color[q]]++;
+        // Fewest neighbors with it first, then the color used least so far, so all k appear.
+        let best = 0;
+        for (let c = 1; c < k; c++) if (used[c] < used[best] || (used[c] === used[best] && total[c] < total[best])) best = c;
+        color[r] = best;
+        total[best]++;
+    }
+    return color;
+}

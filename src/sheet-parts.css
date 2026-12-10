@@ -1,7 +1,7 @@
 /* Sheet Parts in the Commonplace house style: the design system's tokens,
    font and component classes, laid out as a house editor like the kernel
    testbed. Monochrome chrome; color only on the work (the axes, the bend
-   lines on the sheets). The view's own classes come from the testbed. */
+   lines on the sheets, each part's face). The view's own classes come from the testbed. */
 @import "../vendor/design-system/tokens/commonplace.css";
 @import "../vendor/design-system/web/house.css";
 
@@ -14,7 +14,18 @@
     --sp-mountain: var(--axis-x);
     --sp-sheet: var(--border-strong);
     --sp-paper: var(--bg-color);
+    /* Each part's face: a house categorical color, mixed with paper so the ink stays legible on it. */
+    --sp-part-mix: 45%;
+    --sp-part-1: color-mix(in srgb, var(--cat-1) var(--sp-part-mix), var(--sp-paper));
+    --sp-part-2: color-mix(in srgb, var(--cat-2) var(--sp-part-mix), var(--sp-paper));
+    --sp-part-3: color-mix(in srgb, var(--cat-3) var(--sp-part-mix), var(--sp-paper));
+    --sp-part-4: color-mix(in srgb, var(--cat-4) var(--sp-part-mix), var(--sp-paper));
+    --sp-part-5: color-mix(in srgb, var(--cat-5) var(--sp-part-mix), var(--sp-paper));
+    --sp-part-6: color-mix(in srgb, var(--cat-6) var(--sp-part-mix), var(--sp-paper));
+    --sp-part-7: color-mix(in srgb, var(--cat-7) var(--sp-part-mix), var(--sp-paper));
+    --sp-part-8: color-mix(in srgb, var(--cat-8) var(--sp-part-mix), var(--sp-paper));
 }
+.swatch { display: inline-block; width: 0.8em; height: 0.8em; margin-right: 0.45em; vertical-align: -0.05em; border: 1px solid var(--text-color); }
 html, body { height: 100%; margin: 0; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }

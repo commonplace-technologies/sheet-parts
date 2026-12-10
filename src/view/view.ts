@@ -111,6 +111,8 @@ export class View {
     private readonly axisInk = (['--axis-x', '--axis-y', '--axis-z'] as const).map(() => new LineMaterial({ linewidth: penPx(PEN.object) }));
     private readonly axisDash = (['--axis-x', '--axis-y', '--axis-z'] as const).map(() => new LineMaterial({ linewidth: penPx(PEN.object), dashed: true }));
     private readonly front = new MeshLambertMaterial({ side: FrontSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+    /** Front faces in their drawing's own colors (`MeshDrawing.faceColors`). */
+    private readonly frontColored = new MeshLambertMaterial({ side: FrontSide, vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     private readonly back = new MeshLambertMaterial({ side: BackSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     private readonly ink = new LineMaterial({ linewidth: penPx(PEN.object) });
     private readonly softInk = new LineMaterial({ linewidth: penPx(PEN.hair) });
@@ -139,7 +141,11 @@ export class View {
     private scaleKey = '';
     private readonly onPick: (ray: PickRay | null) => void;
 
-    constructor(host: HTMLElement, onPick: (ray: PickRay | null) => void) {
+    /** Meters in one world unit: 1 for the kernel (meters), 0.001 for a model in millimeters. */
+    private readonly metersPerUnit: number;
+
+    constructor(host: HTMLElement, onPick: (ray: PickRay | null) => void, metersPerUnit = 1) {
+        this.metersPerUnit = metersPerUnit;
         this.host = host;
         this.onPick = onPick;
         this.renderer = new WebGLRenderer({ antialias: true, alpha: true });
@@ -259,7 +265,17 @@ export class View {
             faces.setAttribute('normal', new BufferAttribute(m.normals, 3));
             faces.computeBoundingBox();
             if (faces.boundingBox) this.bounds.union(faces.boundingBox);
-            const front = new Mesh(faces, this.front);
+            if (m.faceColors) {
+                const resolved = new Map<string, Color>();
+                const rgb = new Float32Array(m.positions.length);
+                m.faceColors.forEach((name, f) => {
+                    let c = resolved.get(name);
+                    if (!c) { c = token(name).color.clone(); resolved.set(name, c); }
+                    for (let v = m.faceStarts[f]; v < m.faceStarts[f + 1]; v++) c.toArray(rgb, 3 * v);
+                });
+                faces.setAttribute('color', new BufferAttribute(rgb, 3));
+            }
+            const front = new Mesh(faces, m.faceColors ? this.frontColored : this.front);
             this.faceMeshes.push(front);
             this.model.add(front, new Mesh(faces, this.back));
             for (let i = 0; i < m.vertexPositions.length; i += 3) this.bounds.expandByPoint(new Vector3().fromArray(m.vertexPositions, i));
@@ -383,12 +399,12 @@ export class View {
     }
 
     /**
-     * The scale bar: the house length nearest 160 px at the pivot, in meters
-     * (a kernel unit is a meter), drawn as an architect's graphic scale.
+     * The scale bar: the house length nearest 160 px at the pivot, drawn as an
+     * architect's graphic scale. World units are converted by `metersPerUnit`.
      */
     private drawScaleBar(): void {
         const wpp = worldPerPixel(this.camera, this.controls.target, this.host.clientHeight);
-        const reading = wpp > 0 ? scaleBarReading(1 / wpp, 'metric', 'm') : null;
+        const reading = wpp > 0 ? scaleBarReading(1 / (wpp * this.metersPerUnit), 'metric', this.metersPerUnit < 0.01 ? 'mm' : 'm') : null;
         const key = reading ? `${reading.worldLength}|${Math.round(reading.pixelLength)}` : '';
         if (key === this.scaleKey) return;
         this.scaleKey = key;

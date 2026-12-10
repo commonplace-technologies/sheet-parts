@@ -18,6 +18,8 @@ export interface MeshDrawing {
     /** Face `i` owns vertices `faceStarts[i]` up to `faceStarts[i + 1]` (one more entry than faces). */
     faceIds: string[];
     faceStarts: Uint32Array;
+    /** A color token per face (a CSS custom property, such as `--cat-1`); faces are paper when absent. */
+    faceColors?: string[];
     /** Edge `i` is the polyline of points `edgeStarts[i]` up to `edgeStarts[i + 1]` in `edgePoints`, inked as `EDGE_KINDS[edgeKinds[i]]`. */
     edgeIds: string[];
     edgeKinds: Uint8Array;

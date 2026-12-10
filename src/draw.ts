@@ -4,10 +4,10 @@ import type { Result } from './core/pipeline';
 import type { V3 } from './core/vec';
 
 interface Builder {
-    positions: number[]; normals: number[]; faceIds: string[]; faceStarts: number[];
+    positions: number[]; normals: number[]; faceIds: string[]; faceStarts: number[]; faceColors: string[];
     edgeIds: string[]; edgeKinds: number[]; edgeStarts: number[]; edgePoints: number[];
 }
-const start = (): Builder => ({ positions: [], normals: [], faceIds: [], faceStarts: [0], edgeIds: [], edgeKinds: [], edgeStarts: [0], edgePoints: [] });
+const start = (): Builder => ({ positions: [], normals: [], faceIds: [], faceStarts: [0], faceColors: [], edgeIds: [], edgeKinds: [], edgeStarts: [0], edgePoints: [] });
 
 function triangle(b: Builder, a: V3, c: V3, d: V3): void {
     const u = [c[0] - a[0], c[1] - a[1], c[2] - a[2]], v = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
@@ -25,11 +25,14 @@ function finish(b: Builder, label: string, summary: string): MeshDrawing {
     return {
         label, summary,
         positions: Float32Array.from(b.positions), normals: Float32Array.from(b.normals),
-        faceIds: b.faceIds, faceStarts: Uint32Array.from(b.faceStarts),
+        faceIds: b.faceIds, faceStarts: Uint32Array.from(b.faceStarts), faceColors: b.faceColors,
         edgeIds: b.edgeIds, edgeKinds: Uint8Array.from(b.edgeKinds), edgeStarts: Uint32Array.from(b.edgeStarts), edgePoints: Float32Array.from(b.edgePoints),
         vertexIds: [], vertexPositions: new Float32Array(0),
     };
 }
+
+/** A part's face color token, from its region's categorical color (see `sheet-parts.css`). */
+export const partColor = (c: number): string => `--sp-part-${c + 1}`;
 
 /** The model, one face per region, inked along the region borders and the cuts made to open them. */
 export function modelDrawing(r: Result): MeshDrawing {
@@ -41,7 +44,7 @@ export function modelDrawing(r: Result): MeshDrawing {
     for (let t = 0; t < top.nT; t++) byRegion[regions.of[t]].push(t);
     byRegion.forEach((tris, ri) => {
         for (const t of tris) triangle(b, p(m.tri[3 * t]), p(m.tri[3 * t + 1]), p(m.tri[3 * t + 2]));
-        b.faceIds.push(`part ${ri + 1}`); b.faceStarts.push(b.positions.length / 3);
+        b.faceIds.push(`part ${ri + 1}`); b.faceStarts.push(b.positions.length / 3); b.faceColors.push(partColor(r.regionColor[ri]));
     });
     for (let h = 0; h < 3 * top.nT; h++) {
         const tw = top.twin[h];
@@ -63,7 +66,7 @@ export function partsDrawing(r: Result, minFoldDeg: number): MeshDrawing {
         for (const [a, c, d] of part.patch.triangles) {
             if (part.patch.sense > 0) triangle(b, pts[a], pts[c], pts[d]); else triangle(b, pts[a], pts[d], pts[c]);
         }
-        b.faceIds.push(`part ${i + 1}`); b.faceStarts.push(b.positions.length / 3);
+        b.faceIds.push(`part ${i + 1}`); b.faceStarts.push(b.positions.length / 3); b.faceColors.push(partColor(r.regionColor[part.region]));
         edge(b, `outline ${i + 1}`, 0, [...pts, pts[0]]);
         for (const f of part.folds) if (Math.abs(f.angle) > minFold) edge(b, `bend ${i + 1}.${f.a}-${f.b}`, f.angle > 0 ? 2 : 3, [pts[f.a], pts[f.b]]);
     });

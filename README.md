@@ -1,7 +1,8 @@
 # Sheet Parts
 
 Turns a triangle mesh into flat parts you can cut from sheet stock and bend
-back into the shape. Open an OBJ or STL file (or pick a sample), and the page
+back into the shape. Open an OBJ or STL file (or pick a sample; set *Up* to Y for
+Y-up files such as most scans), and the page
 splits the model into regions, finds a bendable sheet that spans each
 region's outline, lays each sheet flat, adds glue flaps, packs the parts onto
 sheets, and writes a DXF file for a cutter.
