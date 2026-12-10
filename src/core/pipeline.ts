@@ -4,6 +4,7 @@
  * Lengths are millimeters throughout (the mesh is scaled on the way in).
  */
 import { cutPath, centroid, type CutPath } from './joins';
+import { fittedCut, fittedParts } from './fitted';
 import { packSheets, type Sheets } from './layout';
 import { bounds, topology, type MeshTopology, type TriMesh } from './mesh';
 import { buildOutlines, type Outlines, type RegionOutline } from './outline';
@@ -39,11 +40,16 @@ export interface Params {
     gap: number;
     /** Split regions with a handle and parts that overlap themselves until they don't. */
     autoSplit: boolean;
+    /** 'fitted': charts on planes, cylinders and cones, laid flat exactly; 'lamina': today's triangulated parts. */
+    method: 'fitted' | 'lamina';
+    /** Fitted method: the largest distance from the model to a part, model units after `unit`. */
+    fitGap: number;
 }
 
 export const DEFAULTS: Params = {
     unit: 1, sharpDeg: 30, targetParts: 0, flex: 0.5, detail: 0.004, maxPoints: 60,
     flapDepth: 8, minFoldDeg: 1, sheetW: 610, sheetH: 457, margin: 10, gap: 6, autoSplit: true,
+    method: 'lamina', fitGap: 4,
 };
 
 export interface PartResult {
@@ -62,6 +68,9 @@ export interface PartResult {
     cut?: CutPath;
     /** Flat size, mm. */
     size: V2;
+    /** Fitted parts: the piece on its surface, for drawing, and its holes, flat. */
+    shape?: [V3, V3, V3][];
+    holes?: V2[][];
 }
 
 export interface Result {
@@ -90,6 +99,7 @@ export function run(input: TriMesh, p: Params): Result {
     const top = topology(mesh);
     const diag = len(bounds(mesh).size);
     const sharp = mergeSmall(top, sharpRegions(top, p.sharpDeg), 0.004);
+    if (p.method === 'fitted') return runFitted();
     let regions = p.targetParts > sharp.count ? refineRegions(top, sharp, p.targetParts) : sharp;
     const lengthScale = diag / 10;
     const weights = { fit: 1, bend: (0.02 + 2 * (1 - p.flex) * (1 - p.flex)) * lengthScale };
@@ -134,6 +144,23 @@ export function run(input: TriMesh, p: Params): Result {
         const problem = crossings > 0 ? 'This part overlaps itself when flat. Split it into more parts.' : undefined;
         return { ...base, patch, flat, folds, crossings, deviation, cut, size: [x1 - x0, y1 - y0], problem, splittable: crossings > 0 };
     }); }
+    return finish(regions, outlines, parts);
+
+    function runFitted(): Result {
+        const f = fittedParts(top, sharp, { gap: p.fitGap, detail: p.detail * diag, flapDepth: p.flapDepth });
+        const fparts: PartResult[] = f.parts.map((q) => {
+            const c = fittedCut(q, f.outlines.seams, p.flapDepth);
+            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+            for (const v of c.cut) { x0 = Math.min(x0, v[0]); y0 = Math.min(y0, v[1]); x1 = Math.max(x1, v[0]); y1 = Math.max(y1, v[1]); }
+            return {
+                region: q.region, outline: q.outline, flat: q.flat, folds: [], crossings: 0, deviation: q.gap,
+                cut: { cut: c.cut, score: c.score }, size: [x1 - x0, y1 - y0], shape: q.shape, holes: q.holes,
+            };
+        });
+        return finish(f.regions, f.outlines, fparts);
+    }
+
+    function finish(regions: Regions, outlines: Outlines, parts: PartResult[]): Result {
     const regionColor = colorRegions(top, regions, CATEGORICAL_COLORS);
     const drawnPart: number[] = [];
     const drawn: SheetPart[] = [];
@@ -144,10 +171,11 @@ export function run(input: TriMesh, p: Params): Result {
         const small = Math.min(part.size[0], part.size[1]);
         drawn.push({
             cut: part.cut.cut, score: part.cut.score, valley: lines(1), mountain: lines(-1),
-            label: String(i + 1), color: regionColor[part.region], labelAt: centroid(part.flat), labelHeight: Math.max(3, Math.min(14, small * 0.12)),
+            holes: part.holes, label: String(i + 1), color: regionColor[part.region], labelAt: centroid(part.flat), labelHeight: Math.max(3, Math.min(14, small * 0.12)),
         });
         drawnPart.push(i);
     });
     const sheets = packSheets(drawn.map((d) => d.cut), p.sheetW, p.sheetH, p.margin, p.gap);
     return { top, regions, regionColor, outlines, parts, sheets, drawn, drawnPart, diagonal: diag, timeMs: performance.now() - t0 };
+    }
 }

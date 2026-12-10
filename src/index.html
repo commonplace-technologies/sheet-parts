@@ -69,6 +69,17 @@
         </div>
       </section>
       <section class="house-panel-section">
+        <div class="house-panel-section-header"><span class="house-panel-title">Method</span></div>
+        <div class="house-panel-section-body">
+          <label class="house-labeled-row"><span class="house-control-label">Parts</span><span class="house-select house-select--compact house-labeled-row-control"><select id="method" class="house-input house-input--compact">
+            <option value="fitted">Fitted: planes, cylinders, cones</option><option value="lamina">Triangulated (Lamina)</option>
+          </select></span></label>
+          <label class="house-field" id="fitgap-field"><span class="house-control-label">Largest gap</span>
+            <span class="house-slider-row"><input id="fitgap" class="house-slider" type="range" min="0.5" max="20" step="0.5" value="4"><output class="house-slider-readout" for="fitgap" id="fitgap-out">4 mm</output></span>
+            <span class="house-field-hint">Each part lies within this of the model, bent to one plane, cylinder or cone without folds.</span></label>
+        </div>
+      </section>
+      <section class="house-panel-section">
         <div class="house-panel-section-header"><span class="house-panel-title">Regions</span></div>
         <div class="house-panel-section-body">
           <label class="house-field"><span class="house-control-label">Split at edges sharper than</span>

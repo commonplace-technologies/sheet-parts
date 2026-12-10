@@ -11,7 +11,7 @@ import { modelDrawing, partColor, partsDrawing } from './draw';
 import { sheetSvg, toDxf } from './core/export';
 import { bounds, yUpToZUp, type TriMesh } from './core/mesh';
 import { readMeshFile } from './core/obj';
-import { DEFAULTS, run, scaleMesh, type Params, type Result } from './core/pipeline';
+import { DEFAULTS, scaleMesh, type Params, type Result } from './core/pipeline';
 import { SAMPLES } from './core/samples';
 import teapotUrl from './models/teapot.obj?url';
 import bunnyUrl from './models/stanford-bunny.obj?url';
@@ -33,7 +33,7 @@ let fitNext = true;
 
 const sliders: [string, (v: number) => string][] = [
     ['sharp', (v) => `${v}°`], ['parts', (v) => (v === 0 ? 'Auto' : String(v))],
-    ['flex', (v) => v.toFixed(2)], ['detail', (v) => v.toFixed(2)], ['flap', (v) => `${v} mm`],
+    ['flex', (v) => v.toFixed(2)], ['detail', (v) => v.toFixed(2)], ['flap', (v) => `${v} mm`], ['fitgap', (v) => `${v} mm`],
 ];
 for (const [id, fmt] of sliders) {
     const input = $<HTMLInputElement>(id), out = $<HTMLOutputElement>(`${id}-out`);
@@ -42,6 +42,14 @@ for (const [id, fmt] of sliders) {
 $('up').addEventListener('change', () => { orient(); fitNext = true; schedule(); });
 function orient(): void { mesh = source && ($<HTMLSelectElement>('up').value === 'y' ? yUpToZUp(source) : source); }
 for (const id of ['units', 'sheet', 'autosplit']) $(id).addEventListener('change', () => { fitNext = id === 'units'; schedule(); });
+/** The triangulated method's own controls are off while the fitted method is on. */
+function methodControls(): void {
+    const fitted = $<HTMLSelectElement>('method').value === 'fitted';
+    for (const id of ['parts', 'autosplit', 'flex']) $<HTMLInputElement>(id).disabled = fitted;
+    $('fitgap-field').hidden = !fitted;
+}
+$('method').addEventListener('change', () => { methodControls(); schedule(); });
+methodControls();
 
 function params(): Params {
     const [w, h] = $<HTMLSelectElement>('sheet').value.split('x').map(Number);
@@ -58,6 +66,8 @@ function params(): Params {
         flapDepth: Number($<HTMLInputElement>('flap').value),
         sheetW: w, sheetH: h,
         autoSplit: $<HTMLInputElement>('autosplit').checked,
+        method: $<HTMLSelectElement>('method').value === 'lamina' ? 'lamina' : 'fitted',
+        fitGap: Number($<HTMLInputElement>('fitgap').value),
     };
 }
 
@@ -75,12 +85,36 @@ function say(text: string, error = false): void {
 
 const mm = (x: number): string => (x >= 100 ? x.toFixed(0) : x.toFixed(1));
 
+/**
+ * The pipeline runs in a worker so the page stays live on a large model;
+ * only the latest request's answer is shown. A new request while one is
+ * running replaces the worker, which stops the stale run.
+ */
+let worker: Worker | null = null;
+let busy = false;
+let request = 0;
+function newWorker(): Worker {
+    const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+    w.onmessage = (e: MessageEvent<{ id: number; result?: Result; error?: string }>) => {
+        busy = false;
+        if (e.data.id !== request || !mesh) return;
+        if (e.data.error) { say(e.data.error, true); return; }
+        showResult(e.data.result!, params());
+    };
+    w.onerror = (e) => { busy = false; say(e.message || 'The computation failed.', true); };
+    return w;
+}
 function compute(): void {
     if (!mesh) return;
+    if (busy && worker) { worker.terminate(); worker = null; }
+    worker ??= newWorker();
+    busy = true;
+    worker.postMessage({ id: ++request, mesh: { pos: mesh.pos, tri: mesh.tri }, params: params() });
+}
+function showResult(r: Result, p: Params): void {
+    if (!mesh) return;
     try {
-        const p = params();
-        result = run(mesh, p);
-        const r = result;
+        result = r;
         const problems = r.parts.filter((q) => q.problem).length;
         const oversize = r.sheets.placed.filter((q) => q.oversize).length;
         const notes = [problems ? `${problems} need attention` : '', oversize ? `${oversize} larger than the sheet` : ''].filter(Boolean).join('; ');
@@ -190,6 +224,13 @@ function open(name: string, m: TriMesh, units?: string, parts?: number, up?: 'y'
     $('file-name').textContent = name;
     if (units) $<HTMLSelectElement>('units').value = units;
     if (parts !== undefined) { const p = $<HTMLInputElement>('parts'); p.value = String(parts); p.dispatchEvent(new Event('input')); }
+    // The fitted gap starts at 2% of the model's longest side (4 mm on 200 mm).
+    if (mesh) {
+        const longest = Math.max(...bounds(mesh).size) * Number($<HTMLSelectElement>('units').value);
+        const g = $<HTMLInputElement>('fitgap');
+        g.value = String(Math.min(20, Math.max(0.5, Math.round(0.02 * longest * 2) / 2)));
+        $<HTMLOutputElement>('fitgap-out').value = `${g.value} mm`;
+    }
     schedule();
 }
 
