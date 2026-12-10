@@ -1,0 +1,172 @@
+/**
+ * The fitted-developables method: charts that each lie within the gap of
+ * one plane, cylinder or cone (`charts.ts`), each laid flat exactly on its
+ * surface (`develop.ts`). A part is one flat piece; it bends to its
+ * surface without folds, so it has no bend lines, only its outline, glue
+ * flaps on its seams, and the seams where a piece that wraps glues to
+ * itself.
+ */
+import { developableCharts } from './charts';
+import { developChart, type FlatPiece } from './develop';
+import type { Developable } from './developable';
+import { centroid, cutPath } from './joins';
+import { vtx, type MeshTopology } from './mesh';
+import type { OutlinePoint, Outlines, RegionOutline, Seam } from './outline';
+import type { Regions } from './regions';
+import { cross, dot, sub, unit, type V2, type V3 } from './vec';
+
+export interface FittedPart {
+    region: number;
+    /** The outline on the model, its flat twin, and each side's seam (index into `seams`, -1 on an open edge). */
+    outline: RegionOutline;
+    flat: V2[];
+    /** Inner outlines (holes), flat. */
+    holes: V2[][];
+    surface: Developable;
+    gap: number;
+    /** The piece's triangles projected onto its surface, for drawing. */
+    shape: [V3, V3, V3][];
+}
+
+export interface Fitted {
+    regions: Regions;
+    outlines: Outlines;
+    parts: FittedPart[];
+}
+
+/** p projected onto the surface (its nearest point, for points near it). */
+export function projectTo(s: Developable, p: V3): V3 {
+    if (s.kind === 'plane') { const e = dot(p, s.normal) - s.d; return [p[0] - e * s.normal[0], p[1] - e * s.normal[1], p[2] - e * s.normal[2]]; }
+    const base = s.kind === 'cylinder' ? s.center : s.apex;
+    const q = sub(p, base), h = dot(q, s.axis);
+    const r: V3 = [q[0] - h * s.axis[0], q[1] - h * s.axis[1], q[2] - h * s.axis[2]];
+    const rl = Math.hypot(r[0], r[1], r[2]);
+    const t: V3 = Math.abs(s.axis[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const rh: V3 = rl > 1e-12 ? [r[0] / rl, r[1] / rl, r[2] / rl] : unit(cross(s.axis, t));
+    if (s.kind === 'cylinder') return [base[0] + h * s.axis[0] + s.radius * rh[0], base[1] + h * s.axis[1] + s.radius * rh[1], base[2] + h * s.axis[2] + s.radius * rh[2]];
+    // The generator through p's angle, and p's foot on it.
+    const sa = Math.sin(s.halfAngle), ca = Math.cos(s.halfAngle);
+    const g: V3 = [ca * s.axis[0] + sa * rh[0], ca * s.axis[1] + sa * rh[1], ca * s.axis[2] + sa * rh[2]];
+    const d = Math.max(0, dot(q, g));
+    return [base[0] + d * g[0], base[1] + d * g[1], base[2] + d * g[2]];
+}
+
+const area2 = (l: V2[]): number => { let a = 0; for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; };
+
+/** Ramer–Douglas–Peucker on an open run of flat points (ends kept): the indices kept. */
+function thin(pts: V2[], tol: number): number[] {
+    const keep = new Uint8Array(pts.length);
+    keep[0] = keep[pts.length - 1] = 1;
+    const go = (i: number, j: number): void => {
+        const [ax, ay] = pts[i], [bx, by] = pts[j], dx = bx - ax, dy = by - ay, l = Math.hypot(dx, dy);
+        let best = -1, at = -1;
+        for (let k = i + 1; k < j; k++) {
+            const [px, py] = pts[k];
+            const d = l > 1e-12 ? Math.abs(dx * (py - ay) - dy * (px - ax)) / l : Math.hypot(px - ax, py - ay);
+            if (d > best) { best = d; at = k; }
+        }
+        if (best > tol) { keep[at] = 1; go(i, at); go(at, j); }
+    };
+    if (pts.length > 2) go(0, pts.length - 1);
+    return [...keep.keys()].filter((i) => keep[i]);
+}
+
+interface Loop { flat: V2[]; verts: number[]; seam: number[] }
+
+/** A piece's outline loops: flat corners in order, mesh vertices, and each side's neighbor key. */
+function traceLoops(top: MeshTopology, piece: FlatPiece, pieceOf: Int32Array): { loops: Loop[]; neighbor: (i: number, k: number) => number } {
+    const m = top.mesh, index = new Map<number, number>();
+    piece.tris.forEach((t, i) => index.set(t, i));
+    const isOut = (i: number, k: number): boolean => piece.outline[3 * i + k];
+    // The neighbor across an outline side: another piece, this piece (a wrap seam), or -1 (open edge).
+    const neighbor = (i: number, k: number): number => {
+        const tw = top.twin[3 * piece.tris[i] + k];
+        return tw < 0 ? -1 : pieceOf[Math.floor(tw / 3)];
+    };
+    const used = new Set<number>(), loops: Loop[] = [];
+    for (let i0 = 0; i0 < piece.tris.length; i0++) for (let k0 = 0; k0 < 3; k0++) {
+        if (!isOut(i0, k0) || used.has(3 * i0 + k0)) continue;
+        const loop: Loop = { flat: [], verts: [], seam: [] };
+        let i = i0, k = k0;
+        for (let guard = 0; guard < 6 * piece.tris.length + 6; guard++) {
+            used.add(3 * i + k);
+            loop.flat.push(piece.corners[3 * i + k]);
+            loop.verts.push(m.tri[3 * piece.tris[i] + k]);
+            loop.seam.push(neighbor(i, k));
+            // Next outline side: from this side's end corner, turn through the piece's triangles.
+            let ni = i, nk = (k + 1) % 3;
+            for (let spin = 0; !isOut(ni, nk) && spin < 256; spin++) {
+                const tw = top.twin[3 * piece.tris[ni] + nk];
+                const j = index.get(Math.floor(tw / 3))!;
+                ni = j; nk = ((tw % 3) + 1) % 3;
+            }
+            i = ni; k = nk;
+            if (i === i0 && k === k0) break;
+        }
+        loops.push(loop);
+    }
+    return { loops, neighbor };
+}
+
+export function fittedParts(top: MeshTopology, sharp: Regions, opts: { gap: number; detail: number; flapDepth: number }): Fitted {
+    const charts = developableCharts(top, sharp, { gap: opts.gap });
+    const byChart: number[][] = Array.from({ length: charts.count }, () => []);
+    for (let t = 0; t < top.nT; t++) byChart[charts.of[t]].push(t);
+    const pieces: { piece: FlatPiece; chart: number }[] = [];
+    for (let c = 0; c < charts.count; c++) for (const piece of developChart(top, byChart[c], charts.fits[c].surface)) pieces.push({ piece, chart: c });
+    const of = new Int32Array(top.nT);
+    pieces.forEach(({ piece }, r) => { for (const t of piece.tris) of[t] = r; });
+    const regions: Regions = { of, count: pieces.length };
+
+    // Seams: one per pair of pieces that share sides, and one per piece that wraps; numbered from 1.
+    const seams: Seam[] = [], seamOf = new Map<string, number>();
+    const seamFor = (a: number, b: number): number => {
+        const key = `${Math.min(a, b)}:${Math.max(a, b)}`;
+        let s = seamOf.get(key);
+        if (s === undefined) { s = seams.length; seams.push({ regions: [Math.min(a, b), Math.max(a, b)], label: s + 1 }); seamOf.set(key, s); }
+        return s;
+    };
+
+    const parts: FittedPart[] = [];
+    const outlines: RegionOutline[] = [];
+    pieces.forEach(({ piece, chart }, r) => {
+        const surface = charts.fits[chart].surface;
+        const { loops } = traceLoops(top, piece, of);
+        // Outer loop: the largest; lay it counterclockwise (outside up), mirroring the piece if need be.
+        loops.sort((a, b) => Math.abs(area2(b.flat)) - Math.abs(area2(a.flat)));
+        const mirror = loops.length > 0 && area2(loops[0].flat) < 0;
+        const fix = (p: V2): V2 => (mirror ? [-p[0], p[1]] : [p[0], p[1]]);
+        const thinned = loops.map((loop) => {
+            // Thin each run of sides with one neighbor, keeping the corners where the neighbor changes.
+            const n = loop.flat.length;
+            const flat = loop.flat.map(fix);
+            let start = loop.seam.findIndex((s, i) => s !== loop.seam[(i + n - 1) % n]);
+            if (start < 0) start = 0;
+            const keep: number[] = [];
+            for (let i = 0; i < n;) {
+                let j = i + 1;
+                while (j < n && loop.seam[(start + j) % n] === loop.seam[(start + i) % n]) j++;
+                const run = Array.from({ length: j - i + 1 }, (_, q) => flat[(start + i + q) % n]);
+                for (const q of thin(run, opts.detail).slice(0, -1)) keep.push((start + i + q) % n);
+                i = j;
+            }
+            return { flat: keep.map((i) => flat[i]), verts: keep.map((i) => loop.verts[i]), seam: keep.map((i) => loop.seam[i]) };
+        });
+        const outer = thinned[0];
+        const seamOfSide = outer.seam.map((nb) => (nb < 0 ? -1 : seamFor(r, nb)));
+        const points: OutlinePoint[] = outer.verts.map((v, i) => ({ v, p: vtx(top.mesh, v), n: [0, 0, 1], seam: seamOfSide[i] }));
+        const outline: RegionOutline = { region: r, tris: piece.tris, points, cuts: piece.seams };
+        outlines.push(outline);
+        const shape = piece.tris.map((t): [V3, V3, V3] => {
+            const m = top.mesh;
+            return [0, 1, 2].map((k) => projectTo(surface, vtx(m, m.tri[3 * t + k]))) as [V3, V3, V3];
+        });
+        parts.push({ region: r, outline, flat: outer.flat, holes: thinned.slice(1).map((l) => l.flat), surface, gap: charts.fits[chart].gap, shape });
+    });
+    return { regions, outlines: { regions: outlines, seams, tolerance: opts.detail }, parts };
+}
+
+/** The cut path of a fitted part: its outer outline with glue flaps (`joins.ts`). */
+export function fittedCut(part: FittedPart, seams: Seam[], flapDepth: number) {
+    return { ...cutPath(part.flat, part.outline.points.map((q) => q.seam), seams, part.region, { flapDepth }), labelAt: centroid(part.flat) };
+}

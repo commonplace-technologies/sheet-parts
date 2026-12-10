@@ -10,6 +10,8 @@ import type { V2 } from './vec';
 
 export interface SheetPart {
     cut: V2[];
+    /** Inner cut loops (holes). */
+    holes?: V2[][];
     score: [V2, V2][];
     valley: [V2, V2][];
     mountain: [V2, V2][];
@@ -45,6 +47,7 @@ export function toDxf(parts: SheetPart[], sheets: Sheets, gapBetweenSheets: numb
         const part = parts[pl.part], dx = shift(pl.sheet);
         const t = (p: V2): V2 => toSheet(p, pl);
         poly('CUT', part.cut.map(t), true, dx);
+        for (const h of part.holes ?? []) poly('CUT', h.map(t), true, dx);
         for (const [layer, lines] of [['SCORE', part.score], ['VALLEY', part.valley], ['MOUNTAIN', part.mountain]] as const) {
             for (const [a, b] of lines) poly(layer, [t(a), t(b)], false, dx);
         }
@@ -70,7 +73,8 @@ export function sheetSvg(parts: SheetPart[], sheets: Sheets, sheet: number, forE
         const part = parts[pl.part];
         const t = (p: V2): string => { const q = toSheet(p, pl); return `${f(q[0])},${f(y(q[1]))}`; };
         const fill = !forExport && part.color !== undefined ? `var(--sp-part-${part.color + 1})` : 'none';
-        parts2.push(`<g id="part-${pl.part}"><polygon points="${part.cut.map(t).join(' ')}" fill="${fill}" stroke="${style.cut}" stroke-width="${f(pen)}"/>`);
+        const ring = (l: V2[]): string => `M${l.map(t).join('L')}Z`;
+        parts2.push(`<g id="part-${pl.part}"><path d="${[part.cut, ...(part.holes ?? [])].map(ring).join('')}" fill-rule="evenodd" fill="${fill}" stroke="${style.cut}" stroke-width="${f(pen)}"/>`);
         const line = (a: V2, b: V2, color: string, dash: string): string => `<line x1="${t(a).split(',')[0]}" y1="${t(a).split(',')[1]}" x2="${t(b).split(',')[0]}" y2="${t(b).split(',')[1]}" stroke="${color}" stroke-width="${f(pen * 0.8)}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
         for (const [a, b] of part.score) parts2.push(line(a, b, style.score, `${f(pen * 2)} ${f(pen * 2)}`));
         for (const [a, b] of part.valley) parts2.push(line(a, b, style.valley, `${f(pen * 6)} ${f(pen * 3)}`));

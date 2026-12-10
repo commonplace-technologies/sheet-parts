@@ -35,6 +35,8 @@ export interface ChartOptions {
     maxSample?: number;
     /** Largest share of a chart's area that may face away from its surface's normal. Default 1 (off): `liesFlat` catches charts that fold. */
     misfacing?: number;
+    /** Passes of the border smoothing. Default 6; 0 skips it. */
+    smoothPasses?: number;
     /** Passes of the dissolve step. Default 4; 0 skips it. */
     dissolvePasses?: number;
 }
@@ -209,6 +211,38 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
         }
         if (!removed) break;
     }
+
+    // 4. Smooth the borders: a triangle with two sides on another chart moves
+    // there when it lies within the gap of that chart's surface, so the outline
+    // a cutter follows does not saw back and forth along the mesh's triangles.
+    const before = Int32Array.from(of);
+    for (let pass = 0; pass < (opts.smoothPasses ?? 6); pass++) {
+        let moved = 0;
+        for (let t = 0; t < nT; t++) {
+            const c = of[t];
+            const ns = neighborsOf(t).filter((u) => sharp.of[u] === sharp.of[t]).map((u) => of[u]);
+            for (const d of new Set(ns)) {
+                if (d === c || ns.filter((x) => x === d).length < 2 || !fit[d] || tris[c].length <= 1 || !near3(d, t)) continue;
+                of[t] = d; moved++;
+                break;
+            }
+        }
+        if (!moved) break;
+        for (let c = 0; c < count; c++) tris[c] = [];
+        for (let t = 0; t < nT; t++) tris[of[t]].push(t);
+    }
+    // A chart the smoothing left unable to lie flat goes back to how it was, with the triangles it traded.
+    for (let round = 0; round < 4; round++) {
+        const bad = new Set<number>();
+        const touched = new Set<number>();
+        for (let t = 0; t < nT; t++) if (of[t] !== before[t]) { touched.add(of[t]); touched.add(before[t]); }
+        for (const c of touched) if (tris[c].length && fit[c] && !liesFlat(top, tris[c], fit[c]!.surface)) bad.add(c);
+        if (!bad.size) break;
+        for (let t = 0; t < nT; t++) if (of[t] !== before[t] && (bad.has(of[t]) || bad.has(before[t]))) of[t] = before[t];
+        for (let c = 0; c < count; c++) tris[c] = [];
+        for (let t = 0; t < nT; t++) tris[of[t]].push(t);
+    }
+    for (let c = 0; c < count; c++) if (alive[c] && !tris[c].length) alive[c] = false;
 
     // Renumber, and fit each chart on all its vertices.
     const map = new Int32Array(count).fill(-1);

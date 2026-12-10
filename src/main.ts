@@ -33,7 +33,7 @@ let fitNext = true;
 
 const sliders: [string, (v: number) => string][] = [
     ['sharp', (v) => `${v}°`], ['parts', (v) => (v === 0 ? 'Auto' : String(v))],
-    ['flex', (v) => v.toFixed(2)], ['detail', (v) => v.toFixed(2)], ['flap', (v) => `${v} mm`],
+    ['flex', (v) => v.toFixed(2)], ['detail', (v) => v.toFixed(2)], ['flap', (v) => `${v} mm`], ['fitgap', (v) => `${v} mm`],
 ];
 for (const [id, fmt] of sliders) {
     const input = $<HTMLInputElement>(id), out = $<HTMLOutputElement>(`${id}-out`);
@@ -42,6 +42,14 @@ for (const [id, fmt] of sliders) {
 $('up').addEventListener('change', () => { orient(); fitNext = true; schedule(); });
 function orient(): void { mesh = source && ($<HTMLSelectElement>('up').value === 'y' ? yUpToZUp(source) : source); }
 for (const id of ['units', 'sheet', 'autosplit']) $(id).addEventListener('change', () => { fitNext = id === 'units'; schedule(); });
+/** The triangulated method's own controls are off while the fitted method is on. */
+function methodControls(): void {
+    const fitted = $<HTMLSelectElement>('method').value === 'fitted';
+    for (const id of ['parts', 'autosplit', 'flex']) $<HTMLInputElement>(id).disabled = fitted;
+    $('fitgap-field').hidden = !fitted;
+}
+$('method').addEventListener('change', () => { methodControls(); schedule(); });
+methodControls();
 
 function params(): Params {
     const [w, h] = $<HTMLSelectElement>('sheet').value.split('x').map(Number);
@@ -58,6 +66,8 @@ function params(): Params {
         flapDepth: Number($<HTMLInputElement>('flap').value),
         sheetW: w, sheetH: h,
         autoSplit: $<HTMLInputElement>('autosplit').checked,
+        method: $<HTMLSelectElement>('method').value === 'lamina' ? 'lamina' : 'fitted',
+        fitGap: Number($<HTMLInputElement>('fitgap').value),
     };
 }
 
@@ -190,6 +200,13 @@ function open(name: string, m: TriMesh, units?: string, parts?: number, up?: 'y'
     $('file-name').textContent = name;
     if (units) $<HTMLSelectElement>('units').value = units;
     if (parts !== undefined) { const p = $<HTMLInputElement>('parts'); p.value = String(parts); p.dispatchEvent(new Event('input')); }
+    // The fitted gap starts at 2% of the model's longest side (4 mm on 200 mm).
+    if (mesh) {
+        const longest = Math.max(...bounds(mesh).size) * Number($<HTMLSelectElement>('units').value);
+        const g = $<HTMLInputElement>('fitgap');
+        g.value = String(Math.min(20, Math.max(0.5, Math.round(0.02 * longest * 2) / 2)));
+        $<HTMLOutputElement>('fitgap-out').value = `${g.value} mm`;
+    }
     schedule();
 }
 
