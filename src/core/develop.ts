@@ -148,8 +148,17 @@ export function overlaps(corners: V2[], outline?: boolean[]): boolean {
     };
     let total = 0;
     for (let i = 0; i < n; i++) total += area(i);
-    // With no outline given, a flipped triangle is an overlap on its own.
-    if (!outline) for (let i = 0; i < n; i++) if (area(i) * Math.sign(total) < -1e-9 * Math.abs(total)) return true;
+    // With no outline given, a flipped triangle is an overlap on its own. With
+    // one, slivers that flip where a scan's noise departs from the surface are
+    // allowed, but not a fold: more than 1% of the area turned over.
+    let flipped = 0, abs = 0;
+    for (let i = 0; i < n; i++) {
+        const a = area(i) * Math.sign(total);
+        abs += Math.abs(a);
+        if (a < 0) flipped -= a;
+        if (!outline && a < -1e-9 * Math.abs(total)) return true;
+    }
+    if (flipped > 0.01 * abs) return true;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, edge = 0;
     for (let i = 0; i < n; i++) {
         for (let c = 0; c < 3; c++) {

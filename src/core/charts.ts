@@ -33,7 +33,7 @@ export interface ChartOptions {
     seedSize?: number;
     /** Most vertices a fit reads; larger clusters are sampled evenly. Default 1500. */
     maxSample?: number;
-    /** Largest share of a chart's area that may face away from its surface's normal. Default 0.01. */
+    /** Largest share of a chart's area that may face away from its surface's normal. Default 1 (off): `liesFlat` catches charts that fold. */
     misfacing?: number;
     /** Passes of the dissolve step. Default 4; 0 skips it. */
     dissolvePasses?: number;
@@ -74,6 +74,9 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
         return out;
     };
 
+    // Seeds stay within 60° of their first triangle's normal, so none wraps a thin edge.
+    const facing = (a: number, b: number): number =>
+        top.normal[3 * a] * top.normal[3 * b] + top.normal[3 * a + 1] * top.normal[3 * b + 1] + top.normal[3 * a + 2] * top.normal[3 * b + 2];
     // 1. Seeds: breadth-first patches of about seedSize triangles, each within one sharp region.
     const of = new Int32Array(nT).fill(-1);
     let count = 0;
@@ -83,7 +86,7 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
         let size = 1;
         for (let qi = 0; qi < queue.length && size < seedSize; qi++) {
             for (const u of neighborsOf(queue[qi])) {
-                if (of[u] >= 0 || sharp.of[u] !== sharp.of[s] || size >= seedSize) continue;
+                if (of[u] >= 0 || sharp.of[u] !== sharp.of[s] || size >= seedSize || facing(u, s) < 0.5) continue;
                 of[u] = count; queue.push(u); size++;
             }
         }
@@ -127,7 +130,7 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
         const f = fitDevelopable(pt, opts.gap);
         if (f.gap > opts.gap) return f;
         // A chart that folds back on itself is no chart, whatever its gap.
-        if (misfacing(f.surface, pt) > (opts.misfacing ?? 0.01)) return { surface: f.surface, gap: Infinity };
+        if (misfacing(f.surface, pt) > (opts.misfacing ?? 1)) return { surface: f.surface, gap: Infinity };
         const seen = new Set<number>();
         for (const t of ts) for (let k = 0; k < 3; k++) seen.add(m.tri[3 * t + k]);
         if (seen.size <= maxSample) return f;
@@ -220,7 +223,7 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
         const all = patchOf(tris[c], Infinity), full = fitDevelopable(all, opts.gap);
         let kept = full;
         const s = fit[c]?.surface;
-        if (s && (full.gap > opts.gap || misfacing(full.surface, all) > (opts.misfacing ?? 0.01) || !liesFlat(top, tris[c], full.surface))) {
+        if (s && (full.gap > opts.gap || misfacing(full.surface, all) > (opts.misfacing ?? 1) || !liesFlat(top, tris[c], full.surface))) {
             let g = 0;
             for (const p of all.points) g = Math.max(g, distanceTo(s, p));
             if (g <= Math.max(full.gap, opts.gap)) kept = { surface: s, gap: g };
