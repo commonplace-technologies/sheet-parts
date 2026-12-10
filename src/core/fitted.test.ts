@@ -69,5 +69,7 @@ describe('fitted method', () => {
         const r = run(tube(60, 150), { ...DEFAULTS, method: 'fitted', fitGap: 0.5 });
         expect(r.parts).toHaveLength(1);
         expect(r.outlines.seams.some((s) => s.regions[0] === s.regions[1])).toBe(true);
+        // Slit along one generator: a rectangle.
+        expect(r.parts[0].flat).toHaveLength(4);
     });
 });

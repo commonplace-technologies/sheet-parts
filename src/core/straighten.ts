@@ -95,44 +95,82 @@ export function straightenSeams(top: MeshTopology, of: Int32Array, surface: (c: 
     }
 
     // Each chain thinned to runs (Ramer–Douglas–Peucker in space); each run a straight cut.
+    // Each chain cut as one straight run where every vertex along it is within the gap of both
+    // charts' surfaces and the cut can be marched; otherwise split at the vertex farthest from
+    // the line and tried again on each half (Ramer–Douglas–Peucker, with the gap deciding).
     const tol = edgeLen;
-    const thin = (vs: number[]): number[] => {
-        const keepI = new Uint8Array(vs.length); keepI[0] = keepI[vs.length - 1] = 1;
-        const rec = (i: number, j: number): void => {
-            if (j <= i + 1) return;
-            const a = P(vs[i]), d = sub(P(vs[j]), a), dl = Math.hypot(...d);
-            let worst = -1, wi = -1;
-            for (let k = i + 1; k < j; k++) {
-                const q = sub(P(vs[k]), a);
-                const e = dl > 0 ? Math.hypot(...cross(q, d)) / dl : Math.hypot(...q);
-                if (e > worst) { worst = e; wi = k; }
-            }
-            if (worst > tol) { keepI[wi] = 1; rec(i, wi); rec(wi, j); }
+    const near = (v: number, c: number): boolean => { const p = P(v); return dist(p, projectTo(surface(c), p)) <= gap; };
+    interface Run { A: number; B: number; cross: Crossing[]; along: [number, number][]; chain: number; i: number; j: number }
+    // Where two charts overlap within the gap, their seam may go anywhere in the band of vertices
+    // near both surfaces: it goes by the shortest path through that band, between the same ends.
+    const onPath = new Uint8Array(nV);
+    const paths = chains.map((ch) => {
+        if (!keep(ch.A, ch.B)) return ch.verts;
+        const p = ch.verts[0], q = ch.verts[ch.verts.length - 1];
+        const ok = (v: number): boolean => {
+            if (v === p || v === q) return true;
+            if (onPath[v] || openV[v]) return false;
+            for (let i = start[v]; i < start[v + 1]; i++) { const l = of[Math.floor(around[i] / 3)]; if (l !== ch.A && l !== ch.B) return false; }
+            return near(v, ch.A) && near(v, ch.B);
         };
-        rec(0, vs.length - 1);
-        return vs.map((_, i) => i).filter((i) => keepI[i]);
-    };
-    interface Run { A: number; B: number; cross: Crossing[]; along: [number, number][]; span: number }
-    const runs: Run[] = [];
-    for (const ch of chains) {
-        if (!keep(ch.A, ch.B)) continue;
-        const ks = thin(ch.verts);
-        for (let i = 0; i + 1 < ks.length; i++) {
-            if (ks[i + 1] - ks[i] < 2) continue;
-            const seg = ch.verts.slice(ks[i], ks[i + 1] + 1);
-            const r = march(seg, ch.A, ch.B);
-            if (r) runs.push({ A: ch.A, B: ch.B, ...r, span: dist(P(seg[0]), P(seg[seg.length - 1])) });
+        const best = new Map<number, number>([[p, 0]]), from = new Map<number, number>();
+        const heap: [number, number][] = [[0, p]];
+        const pop = (): [number, number] => { let m = 0; for (let i = 1; i < heap.length; i++) if (heap[i][0] < heap[m][0]) m = i; const x = heap[m]; heap[m] = heap[heap.length - 1]; heap.pop(); return x; };
+        let found = p === q;
+        for (let steps = 0; heap.length && steps < 20000 && !found; steps++) {
+            const [dv, v] = pop();
+            if (dv > (best.get(v) ?? Infinity)) continue;
+            if (v === q) { found = true; break; }
+            for (let i = start[v]; i < start[v + 1]; i++) {
+                const t = Math.floor(around[i] / 3);
+                if (of[t] !== ch.A && of[t] !== ch.B) continue;
+                for (let k = 0; k < 3; k++) {
+                    const w = m.tri[3 * t + k];
+                    if (w === v || !ok(w)) continue;
+                    const dw = dv + dist(P(v), P(w));
+                    if (dw < (best.get(w) ?? Infinity)) { best.set(w, dw); from.set(w, v); heap.push([dw, w]); }
+                }
+            }
         }
-    }
+        if (!found || p === q) return ch.verts;
+        const path = [q];
+        while (path[path.length - 1] !== p) path.push(from.get(path[path.length - 1])!);
+        path.reverse();
+        for (const v of path.slice(1, -1)) onPath[v] = 1;
+        return path;
+    });
+    /** Runs covering path `c` between its vertices i and j: straight cuts where they may go, mesh edges elsewhere. */
+    const runsOf = (c: number, i: number, j: number, force = false): Run[] => {
+        const ch = chains[c], vs = paths[c];
+        const edges = (): Run[] => [{ A: ch.A, B: ch.B, cross: [], along: vs.slice(i, j).map((v, k): [number, number] => [v, vs[i + k + 1]]), chain: c, i, j }];
+        if (j <= i + 1) return edges();
+        const a = P(vs[i]), d = sub(P(vs[j]), a), dl = Math.hypot(...d);
+        let worst = -1, wi = -1, inside = true;
+        for (let k = i + 1; k < j; k++) {
+            const q = sub(P(vs[k]), a);
+            const e = dl > 0 ? Math.hypot(...cross(q, d)) / dl : Math.hypot(...q);
+            if (e > worst) { worst = e; wi = k; }
+            if (inside && !(near(vs[k], ch.A) && near(vs[k], ch.B))) inside = false;
+        }
+        if (!force && (worst <= tol || inside)) {
+            const r = march(vs.slice(i, j + 1), ch.A, ch.B);
+            if (r) return [{ A: ch.A, B: ch.B, ...r, chain: c, i, j }];
+            if (worst <= tol) return edges();
+        }
+        if (force && worst <= tol) return edges();
+        return [...runsOf(c, i, wi), ...runsOf(c, wi, j)];
+    };
+    const runs: Run[] = [];
+    chains.forEach((ch, c) => { if (keep(ch.A, ch.B)) runs.push(...runsOf(c, 0, paths[c].length - 1)); });
 
     /** The straight cut from the run's first vertex to its last, through charts A and B only. */
     function march(seg: number[], A: number, B: number): { cross: Crossing[]; along: [number, number][] } | null {
         const p = seg[0], q = seg[seg.length - 1], pp = P(p), qq = P(q), pq = sub(qq, pp), L2 = dot(pq, pq);
-        // The cut's plane: through p and q, square to the surface along the old border.
+        // The cut's plane: through p and q, square to the surface along the run.
         let n: V3 = [0, 0, 0];
-        for (let i = 0; i + 1 < seg.length; i++) {
-            const h = border.get(edgeKey(seg[i], seg[i + 1]))!;
-            for (const t of [Math.floor(h / 3), Math.floor(top.twin[h] / 3)]) for (let k = 0; k < 3; k++) n[k] += top.normal[3 * t + k] * top.area[t];
+        for (const v of seg) for (let i = start[v]; i < start[v + 1]; i++) {
+            const t = Math.floor(around[i] / 3);
+            if (of[t] === A || of[t] === B) for (let k = 0; k < 3; k++) n[k] += top.normal[3 * t + k] * top.area[t];
         }
         const np = unit(cross(pq, n));
         if (!np[0] && !np[1] && !np[2]) return null;
@@ -221,10 +259,17 @@ export function straightenSeams(top: MeshTopology, of: Int32Array, surface: (c: 
         return n;
     };
     let accepted = take(runs);
-    for (let round = 0; round < 4; round++) {
+    // A run that fails is tried again as two halves, split where the border strays farthest; a
+    // chain that keeps failing goes back to its old border.
+    const strikes = new Map<number, number>();
+    for (let round = 0; round < 16; round++) {
         const res = cut(accepted);
         if (!res.bad.size) return { top: res.top, of: res.of, runs: accepted.length, cut: res.cutTris };
-        accepted = accepted.filter((_, i) => !res.bad.has(i));
+        const failed = accepted.filter((_, i) => res.bad.has(i));
+        const back = new Set<number>();
+        for (const r of failed) { const n = (strikes.get(r.chain) ?? 0) + 1; strikes.set(r.chain, n); if (n >= 2) back.add(r.chain); }
+        const halves = failed.filter((r) => !back.has(r.chain)).flatMap((r) => runsOf(r.chain, r.i, r.j, true));
+        accepted = take([...accepted.filter((r, i) => !res.bad.has(i) && !back.has(r.chain)), ...halves]);
     }
     const res = cut(accepted);
     return res.bad.size ? { top, of, runs: 0, cut: 0 } : { top: res.top, of: res.of, runs: accepted.length, cut: res.cutTris };
@@ -295,21 +340,21 @@ export function straightenSeams(top: MeshTopology, of: Int32Array, surface: (c: 
         }
         const biggest = new Map<number, number>();
         comps.forEach((c, i) => { const b = biggest.get(c.label); if (b === undefined || c.area > comps[b].area) biggest.set(c.label, i); });
-        const bad = new Set<number>();
+        const bad = new Set<number>(), moved = new Map<number, number>();
+        const badChain = (c: number): void => list.forEach((r, i) => { if (r.chain === c) bad.add(i); });
         let cutTris = 0;
         comps.forEach((c, i) => {
             if (biggest.get(c.label) === i || c.run < 0) return;
             const r = list[c.run], to = c.label === r.A ? r.B : r.A;
-            // A sliver lies between the old border and the cut: no wider than the thinning allowed.
-            if (c.area > r.span * tol) { bad.add(c.run); return; }
             // Within the new chart's gap at every corner.
             const s = surface(to);
             for (const t of c.tris) for (let k = 0; k < 3; k++) {
                 const p = vtx(mesh, mesh.tri[3 * t + k]);
-                if (dist(p, projectTo(s, p)) > gap) { bad.add(c.run); return; }
+                if (dist(p, projectTo(s, p)) > gap) { badChain(r.chain); return; }
             }
             for (const t of c.tris) o2[t] = to;
             cutTris += c.tris.length;
+            moved.set(r.chain, (moved.get(r.chain) ?? 0) + c.area);
         });
         // Every chart a cut touched must still lie flat in as few pieces as before.
         if (!bad.size) {
@@ -317,7 +362,10 @@ export function straightenSeams(top: MeshTopology, of: Int32Array, surface: (c: 
             for (let t = 0; t < n2; t++) if (touched.has(o2[t])) (byNew.get(o2[t]) ?? byNew.set(o2[t], []).get(o2[t])!).push(t);
             for (const ch of touched) {
                 if (developChart(t2, byNew.get(ch) ?? [], surface(ch)).length <= pieces(ch)) continue;
-                list.forEach((r, i) => { if (r.A === ch || r.B === ch) bad.add(i); });
+                // The chain that moved the most of this chart's border goes back first.
+                let worst = -1, most = -1;
+                for (const r of list) if ((r.A === ch || r.B === ch) && (moved.get(r.chain) ?? 0) > most) { most = moved.get(r.chain) ?? 0; worst = r.chain; }
+                if (worst >= 0) badChain(worst);
             }
         }
         return { top: t2, of: o2, bad, cutTris };
