@@ -11,7 +11,7 @@ import { modelDrawing, partColor, partsDrawing } from './draw';
 import { sheetSvg, toDxf } from './core/export';
 import { bounds, yUpToZUp, type TriMesh } from './core/mesh';
 import { readMeshFile } from './core/obj';
-import { DEFAULTS, run, scaleMesh, type Params, type Result } from './core/pipeline';
+import { DEFAULTS, scaleMesh, type Params, type Result } from './core/pipeline';
 import { SAMPLES } from './core/samples';
 import teapotUrl from './models/teapot.obj?url';
 import bunnyUrl from './models/stanford-bunny.obj?url';
@@ -85,12 +85,36 @@ function say(text: string, error = false): void {
 
 const mm = (x: number): string => (x >= 100 ? x.toFixed(0) : x.toFixed(1));
 
+/**
+ * The pipeline runs in a worker so the page stays live on a large model;
+ * only the latest request's answer is shown. A new request while one is
+ * running replaces the worker, which stops the stale run.
+ */
+let worker: Worker | null = null;
+let busy = false;
+let request = 0;
+function newWorker(): Worker {
+    const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+    w.onmessage = (e: MessageEvent<{ id: number; result?: Result; error?: string }>) => {
+        busy = false;
+        if (e.data.id !== request || !mesh) return;
+        if (e.data.error) { say(e.data.error, true); return; }
+        showResult(e.data.result!, params());
+    };
+    w.onerror = (e) => { busy = false; say(e.message || 'The computation failed.', true); };
+    return w;
+}
 function compute(): void {
     if (!mesh) return;
+    if (busy && worker) { worker.terminate(); worker = null; }
+    worker ??= newWorker();
+    busy = true;
+    worker.postMessage({ id: ++request, mesh: { pos: mesh.pos, tri: mesh.tri }, params: params() });
+}
+function showResult(r: Result, p: Params): void {
+    if (!mesh) return;
     try {
-        const p = params();
-        result = run(mesh, p);
-        const r = result;
+        result = r;
         const problems = r.parts.filter((q) => q.problem).length;
         const oversize = r.sheets.placed.filter((q) => q.oversize).length;
         const notes = [problems ? `${problems} need attention` : '', oversize ? `${oversize} larger than the sheet` : ''].filter(Boolean).join('; ');
