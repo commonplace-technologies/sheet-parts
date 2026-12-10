@@ -11,8 +11,10 @@ import { modelDrawing, partColor, partsDrawing } from './draw';
 import { sheetSvg, toDxf } from './core/export';
 import { bounds, yUpToZUp, type TriMesh } from './core/mesh';
 import { readMeshFile } from './core/obj';
-import { DEFAULTS, run, type Params, type Result } from './core/pipeline';
+import { DEFAULTS, run, scaleMesh, type Params, type Result } from './core/pipeline';
 import { SAMPLES } from './core/samples';
+import teapotUrl from './models/teapot.obj?url';
+import bunnyUrl from './models/stanford-bunny.obj?url';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 const status = $('status');
@@ -210,7 +212,24 @@ drop.addEventListener('drop', (e) => {
     if (f) void openFile(f);
 });
 
+/** Scanned and classic models, fetched when picked, Y-up, scaled to 200 mm on their longest side. */
+const MODELS: { name: string; file: string; url: string; parts: number }[] = [
+    { name: 'Utah teapot', file: 'teapot.obj', url: teapotUrl, parts: 60 },
+    { name: 'Stanford bunny', file: 'stanford-bunny.obj', url: bunnyUrl, parts: 32 },
+];
+async function openModel(m: (typeof MODELS)[number]): Promise<void> {
+    say(`Loading ${m.name}…`);
+    try {
+        const res = await fetch(m.url);
+        if (!res.ok) throw new Error(`${m.name} did not load (${res.status}).`);
+        const raw = readMeshFile(m.file, await res.arrayBuffer());
+        open(m.name, scaleMesh(raw, 200 / Math.max(...bounds(raw).size)), '1', m.parts, 'y');
+    } catch (e) { say((e as Error).message, true); }
+}
 const sample = $<HTMLSelectElement>('sample');
-sample.append(...SAMPLES.map((s, i) => new Option(s.name, String(i))));
-sample.addEventListener('change', () => { const s = SAMPLES[Number(sample.value)]; open(s.name, s.make(), '1', s.parts, 'z'); });
+sample.append(...SAMPLES.map((s, i) => new Option(s.name, String(i))), ...MODELS.map((m, i) => new Option(m.name, `m${i}`)));
+sample.addEventListener('change', () => {
+    if (sample.value.startsWith('m')) { void openModel(MODELS[Number(sample.value.slice(1))]); return; }
+    const s = SAMPLES[Number(sample.value)]; open(s.name, s.make(), '1', s.parts, 'z');
+});
 open(SAMPLES[0].name, SAMPLES[0].make(), '1', SAMPLES[0].parts, 'z');
