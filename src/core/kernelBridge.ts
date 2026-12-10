@@ -1,31 +1,21 @@
 /**
- * Phase 3 through the Commonplace kernel: each chart (`charts.ts`) becomes
- * one exact kernel face, laid flat by the kernel's `unfold`.
+ * Fitted parts through the Commonplace kernel: each part (`fitted.ts`)
+ * becomes one exact kernel face, and the kernel's `unfold` lays it flat.
  *
- * - A plane chart is its outline, drawn closed.
- * - A cylinder or cone chart is drawn on a band of its surface: a straight
- *   generator revolved about the axis (`revolve`), which the kernel holds
- *   as exact ruled faces. The outline is drawn on the band's middle face
- *   (`draw.line` with `surfaceHostFaceId`), whose sides follow the surface.
- *
- * The kernel 0.1.3 refuses an outline that crosses from one face of a band
- * to the next (kernel issue 264), so a chart wider than the middle face, or
- * one that wraps, is not built here: it comes back with a reason.
+ * The face is written as a kernel mesh document and read with `loadMesh`
+ * (a part that turns past a third of a turn about its axis goes as strips),
+ * which validates it:
+ * - on a plane, a `planar` face bounded by straight edges;
+ * - on a cylinder or cone, a `trimmed-rail` face. Its surface is the rail
+ *   pair of two coaxial circles: `S(u, v) = (1 − v)·A(u) + v·B(u)`, which
+ *   is exactly the cylinder or the cone. Its edges are `trim-rim` curves,
+ *   straight lines in `(u, v)`, so they lie on the surface.
  *
  * Lengths go to the kernel in meters (its paper output reads 1 unit as
  * 1 m) and come back in model units.
  */
-import {
-    HalfEdgeMesh,
-    draw,
-    loadKernel,
-    meshVerbContext,
-    revolve,
-    setMeshPostconditionGate,
-    unfold,
-} from '@commonplace-technologies/kernel';
+import { loadKernel, loadMesh, unfold } from '@commonplace-technologies/kernel';
 import type { Developable } from './developable';
-import { vtx, type MeshTopology } from './mesh';
 import { cross, dot, sub, unit, type V2, type V3 } from './vec';
 
 export interface KernelPiece {
@@ -34,162 +24,174 @@ export interface KernelPiece {
     /** Largest edge-length strain the kernel measured: 0 when exact. */
     strain: number;
     exact: boolean;
+    /** How many faces the part went to the kernel as (strips of a part that turns past half a turn). */
+    strips: number;
 }
 
 export type KernelResult = { ok: true; piece: KernelPiece } | { ok: false; reason: string };
 
 let ready: Promise<void> | null = null;
-/** Load the kernel's lazy parts once, with its postcondition gate on. */
+/** Load the kernel's lazy parts once. */
 export function kernelReady(): Promise<void> {
-    ready ??= loadKernel().then(() => { setMeshPostconditionGate(true); });
+    ready ??= loadKernel();
     return ready;
 }
 
-/** The chart's boundary loops as vertex indices, each in the triangles' winding. */
-export function boundaryLoops(top: MeshTopology, tris: number[]): number[][] {
-    const inSet = new Set(tris), m = top.mesh;
-    const isOut = (he: number): boolean => { const tw = top.twin[he]; return tw < 0 || !inSet.has(Math.floor(tw / 3)); };
-    const used = new Set<number>(), loops: number[][] = [];
-    for (const t of tris) for (let k = 0; k < 3; k++) {
-        const start = 3 * t + k;
-        if (!isOut(start) || used.has(start)) continue;
-        const loop: number[] = [];
-        let he = start;
-        for (let guard = 0; guard < 4 * tris.length + 8; guard++) {
-            used.add(he);
-            loop.push(m.tri[he]);
-            // The next boundary side starts where this one ends: turn about that vertex inside the chart.
-            let nx = 3 * Math.floor(he / 3) + ((he % 3) + 1) % 3;
-            for (let spin = 0; !isOut(nx) && spin < 64; spin++) {
-                const tw = top.twin[nx];
-                nx = 3 * Math.floor(tw / 3) + ((tw % 3) + 1) % 3;
-            }
-            if (!isOut(nx)) return [];
-            he = nx;
-            if (he === start) break;
-        }
-        loops.push(loop);
-    }
-    return loops;
-}
+type P3 = [number, number, number];
+const FORMAT_VERSION = '2026-05-06';
 
-/** Douglas–Peucker on a closed loop of points, keeping corners within `tol`. */
-function simplify(pts: V3[], tol: number): V3[] {
+/** A one-face mesh document: `pts` the loop's corners, `curve(i)` the edge from corner i to i + 1. */
+function oneFace(pts: P3[], surface: object, curve: (i: number) => object | undefined): object {
     const n = pts.length;
-    if (n <= 8) return pts;
-    const keep = new Uint8Array(n);
-    const segDist = (p: V3, a: V3, b: V3): number => {
-        const ab = sub(b, a), ap = sub(p, a), l2 = dot(ab, ab);
-        const s = l2 > 0 ? Math.max(0, Math.min(1, dot(ap, ab) / l2)) : 0;
-        const q: V3 = [a[0] + s * ab[0] - p[0], a[1] + s * ab[1] - p[1], a[2] + s * ab[2] - p[2]];
-        return Math.hypot(q[0], q[1], q[2]);
+    const vertices = pts.map((position, i) => ({ id: `v${i}`, position, halfEdge: `h${i}` }));
+    const halfEdges: object[] = [];
+    for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n, c = curve(i);
+        // h·i runs v·i → v·j in the face; t·i, its twin, runs back with no face.
+        halfEdges.push({ id: `h${i}`, vertex: `v${j}`, twin: `t${i}`, next: `h${j}`, prev: `h${(i + n - 1) % n}`, face: 'f', ...(c ? { curve: c } : {}) });
+        halfEdges.push({ id: `t${i}`, vertex: `v${i}`, twin: `h${i}`, next: `t${(i + n - 1) % n}`, prev: `t${j}`, ...(c ? { curve: c } : {}) });
+    }
+    return {
+        format: 'commonplace-kernel-mesh', formatVersion: FORMAT_VERSION,
+        mesh: { vertices, halfEdges, faces: [{ id: 'f', outerLoop: 'h0', innerLoops: [], surface }] },
     };
-    const run = (i: number, j: number): void => {
-        let best = -1, at = -1;
-        for (let k = i + 1; k < j; k++) { const d = segDist(pts[k % n], pts[i % n], pts[j % n]); if (d > best) { best = d; at = k; } }
-        if (best > tol) { keep[at % n] = 1; run(i, at); run(at, j); }
-    };
-    const third = Math.floor(n / 3);
-    keep[0] = keep[third] = keep[2 * third] = 1;
-    run(0, third); run(third, 2 * third); run(2 * third, n);
-    return pts.filter((_, i) => keep[i]);
 }
 
-/** Frame about a cylinder's or cone's axis, and each point's angle and generator coordinate. */
-function frame(s: Extract<Developable, { kind: 'cylinder' | 'cone' }>) {
-    const a = s.axis, t: V3 = Math.abs(a[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
-    const e1 = unit(cross(a, t)), e2 = cross(a, e1);
-    const base = s.kind === 'cylinder' ? s.center : s.apex;
-    const sa = s.kind === 'cone' ? Math.sin(s.halfAngle) : 0, ca = s.kind === 'cone' ? Math.cos(s.halfAngle) : 1;
-    /** Angle about the axis, and distance along the generator (height on a cylinder, slant from the apex on a cone). */
-    const at = (p: V3): [number, number] => {
-        const q = sub(p, base), h = dot(q, a), x = dot(q, e1), y = dot(q, e2);
-        return [Math.atan2(y, x), s.kind === 'cylinder' ? h : h * ca + Math.hypot(x, y) * sa];
-    };
-    /** The point on the surface at angle th, generator coordinate g. */
-    const on = (th: number, g: number): V3 => {
-        const rho = s.kind === 'cylinder' ? s.radius : g * sa, h = s.kind === 'cylinder' ? g : g * ca;
-        const c = Math.cos(th), si = Math.sin(th);
-        return [base[0] + h * a[0] + rho * (c * e1[0] + si * e2[0]), base[1] + h * a[1] + rho * (c * e1[1] + si * e2[1]), base[2] + h * a[2] + rho * (c * e1[2] + si * e2[2])];
-    };
-    return { at, on, base };
-}
-
-const toM = (p: V3, k: number): [number, number, number] => [p[0] * k, p[1] * k, p[2] * k];
+const area = (l: V2[]): number => { let a = 0; for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; };
 
 /**
- * Build one chart as a kernel face and unfold it. `metersPerUnit` scales
- * model units to meters; `tol` is how far, in model units, the drawn
- * outline may cut inside the chart's own boundary (it is simplified).
+ * The mesh document for a part: its outline `loop` (points on or near the
+ * surface, model units), the same corners as sheet-parts laid them flat
+ * (`flat`), on surface `s`. The corners' places on a cylinder or cone come
+ * from the flat outline, so the kernel's face is the piece sheet-parts
+ * developed, seams and all, whatever way the outline turns about the axis.
  */
-export async function kernelPiece(
-    top: MeshTopology, tris: number[], s: Developable, opts: { metersPerUnit: number; tol: number },
-): Promise<KernelResult> {
-    await kernelReady();
-    const loops = boundaryLoops(top, tris);
-    if (loops.length === 0) return { ok: false, reason: 'its outline could not be traced' };
-    if (loops.length > 1) return { ok: false, reason: 'it has a hole or wraps around (more than one outline)' };
-    const k = opts.metersPerUnit, mesh = new HalfEdgeMesh(), ctx = meshVerbContext(mesh);
-    const raw = loops[0].map((v) => vtx(top.mesh, v));
-    let outline: V3[];
-    let host: string | undefined;
+export function partDocument(loop: V3[], flat: V2[], s: Developable, metersPerUnit: number): { docs: object[] } | { reason: string } {
+    const k = metersPerUnit;
+    if (loop.length < 3) return { reason: 'its outline has fewer than three corners' };
     if (s.kind === 'plane') {
-        const d = s.d;
-        outline = simplify(raw.map((p): V3 => { const e = dot(p, s.normal) - d; return [p[0] - e * s.normal[0], p[1] - e * s.normal[1], p[2] - e * s.normal[2]]; }), opts.tol);
-    } else {
-        const f = frame(s);
-        // Unwrap the angles along the outline.
-        const ag = raw.map(f.at);
-        for (let i = 1; i < ag.length; i++) {
-            while (ag[i][0] - ag[i - 1][0] > Math.PI) ag[i][0] -= 2 * Math.PI;
-            while (ag[i - 1][0] - ag[i][0] > Math.PI) ag[i][0] += 2 * Math.PI;
-        }
-        if (Math.abs(ag[ag.length - 1][0] - ag[0][0]) > Math.PI) return { ok: false, reason: 'it wraps around its axis' };
-        const ths = ag.map((x) => x[0]), gs = ag.map((x) => x[1]);
-        const t0 = Math.min(...ths), t1 = Math.max(...ths), span = t1 - t0;
-        // The band's three faces are each a third of the sweep; the chart sits in the middle one with 5% to spare.
-        const sweep = 3 * span * 1.1;
-        if (sweep > 2 * Math.PI) return { ok: false, reason: `it spans ${Math.round(span * 180 / Math.PI)}°, wider than one face of a band (kernel issue 264)` };
-        const g0 = Math.min(...gs), g1 = Math.max(...gs), pad = 0.05 * (g1 - g0) + opts.tol;
-        const lo = s.kind === 'cone' ? Math.max(g0 - pad, 0.02 * (g1 - g0) + 1e-9) : g0 - pad;
-        if (s.kind === 'cone' && g0 - pad <= 0) return { ok: false, reason: 'it reaches its cone\'s apex' };
-        const start = t0 - span * 1.15;
-        const gen = await draw.line(ctx, { points: [toM(f.on(start, lo), k), toM(f.on(start, g1 + pad), k)] });
-        if (!gen.ok || !gen.value) return { ok: false, reason: `the generator was refused: ${gen.error?.message}` };
-        const axisTo: V3 = [f.base[0] + s.axis[0], f.base[1] + s.axis[1], f.base[2] + s.axis[2]];
-        const rev = await revolve(ctx, { profile: { kind: 'wire', edgeIds: gen.value.halfEdgeIds }, axis: { from: toM(f.base, k), to: toM(axisTo, k) }, degrees: sweep * 180 / Math.PI });
-        if (!rev.ok) return { ok: false, reason: `the band was refused: ${rev.error?.message}` };
-        // The middle face: the one whose corners straddle the chart's middle angle.
-        const mid = (t0 + t1) / 2;
-        const faces = [...mesh.faces.values()];
-        const angle = (p: { x: number; y: number; z: number }): number => {
-            const th = f.at([p.x / k, p.y / k, p.z / k])[0];
-            let d = th - mid;
-            while (d > Math.PI) d -= 2 * Math.PI;
-            while (d < -Math.PI) d += 2 * Math.PI;
-            return d;
-        };
-        const middle = faces.find((fc) => {
-            const ds = mesh.getFaceHalfEdges(fc).map((h) => angle(h.vertex.position));
-            return Math.min(...ds) < 0 && Math.max(...ds) > 0;
-        });
-        if (!middle) return { ok: false, reason: 'the band had no face at the chart' };
-        host = middle.id;
-        outline = simplify(ag.map(([th, g]) => f.on(th, g)), opts.tol);
+        const u = unit(cross(s.normal, Math.abs(s.normal[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])), v = cross(s.normal, u);
+        let pts = loop.map((p): V3 => { const e = dot(p, s.normal) - s.d; return [p[0] - e * s.normal[0], p[1] - e * s.normal[1], p[2] - e * s.normal[2]]; });
+        // Counterclockwise about the plane's normal.
+        if (area(pts.map((p): V2 => [dot(p, u), dot(p, v)])) < 0) pts = pts.reverse();
+        return { docs: [oneFace(pts.map((p): P3 => [p[0] * k, p[1] * k, p[2] * k]), { kind: 'planar' }, () => undefined)] };
     }
-    const before = new Set(mesh.faces.keys());
-    const drawn = await draw.line(ctx, { points: outline.map((p) => toM(p, k)), closed: true, ...(host ? { surfaceHostFaceId: host } : {}) });
-    if (!drawn.ok) return { ok: false, reason: `its outline was refused: ${drawn.error?.message}` };
-    const made = [...mesh.faces.values()].filter((fc) => !before.has(fc.id));
-    // The chart's face: the new face bounded by the drawn outline (the smaller side on a band).
-    const ids = new Set(drawn.value!.halfEdgeIds);
-    const face = made.find((fc) => fc.id !== host && mesh.getFaceHalfEdges(fc).some((h) => ids.has(h.id) || (h.twin && ids.has(h.twin.id))));
-    if (!face) return { ok: false, reason: 'no face was made from its outline' };
-    const flat = unfold(mesh, [face.id], { exactOnly: true });
-    const piece = flat.islands[0]?.pieces[0];
-    if (!piece) return { ok: false, reason: `the kernel did not lay it flat: ${flat.refused[0]?.code ?? 'no piece'}` };
-    return {
-        ok: true,
-        piece: { loops: piece.loops.map((l) => l.map(([x, y]): V2 => [x / k, y / k])), strain: piece.strain, exact: piece.exact },
+    const a = s.axis, e1 = unit(cross(a, Math.abs(a[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])), e2 = cross(a, e1);
+    const base = s.kind === 'cylinder' ? s.center : s.apex;
+    const sa = s.kind === 'cone' ? Math.sin(s.halfAngle) : 0;
+    const raw = loop.map((p): number => { const q = sub(p, base); return Math.atan2(dot(q, e2), dot(q, e1)); });
+    // The flat outline's own coordinates: the angle about the axis up to a turn and a sign
+    // (the flat part may be mirrored), and the place along the generator.
+    let phi = 0;
+    const fa = flat.map((q, i): V2 => {
+        if (s.kind === 'cylinder') return [q[0] / s.radius, q[1]];
+        let f = Math.atan2(q[1], q[0]);
+        if (i > 0) { while (f - phi > Math.PI) f -= 2 * Math.PI; while (phi - f > Math.PI) f += 2 * Math.PI; }
+        phi = f;
+        return [f / sa, Math.hypot(q[0], q[1])];
+    });
+    // A piece around its cone's apex: its flat outline winds round the origin.
+    if (s.kind === 'cone') {
+        let f = phi, g = Math.atan2(flat[0][1], flat[0][0]);
+        while (g - f > Math.PI) g -= 2 * Math.PI; while (f - g > Math.PI) g += 2 * Math.PI;
+        if (Math.abs(g - fa[0][0] * sa) > Math.PI) return { reason: 'it surrounds its cone\'s apex' };
+    }
+    // The sign, and the turn that puts the first corner at its angle on the model.
+    const wrap = (x: number): number => x - 2 * Math.PI * Math.round(x / (2 * Math.PI));
+    const miss = (sg: number): number => fa.reduce((m, [t], i) => m + Math.abs(wrap(raw[i] - raw[0] - sg * (t - fa[0][0]))), 0);
+    const sg = miss(1) <= miss(-1) ? 1 : -1;
+    const at = (q: V2, t0: number): V2 => [raw[0] + sg * (q[0] - t0), q[1]];
+    const tg = fa.map((q) => at(q, fa[0][0]));
+    const ts = tg.map((x) => x[0]), gs = tg.map((x) => x[1]);
+    const tMin = Math.min(...ts), tMax = Math.max(...ts), gMin = Math.min(...gs), gMax = Math.max(...gs);
+    const gPad = 0.02 * (gMax - gMin) + 1e-9;
+    if (s.kind === 'cone' && gMin <= 0) return { reason: 'it reaches its cone\'s apex' };
+    // On a cone a straight flat side is not straight in (angle, distance): follow it in steps.
+    const pts: V2[] = [];
+    const n = flat.length;
+    for (let i = 0; i < n; i++) {
+        pts.push(tg[i]);
+        if (s.kind !== 'cone') continue;
+        const p = flat[i], q = flat[(i + 1) % n], steps = Math.min(16, Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / (0.02 * (gMax - gMin) + 1e-9))));
+        let f = Math.atan2(p[1], p[0]);
+        const f0 = f;
+        for (let j = 1; j < steps; j++) {
+            const x = p[0] + (j / steps) * (q[0] - p[0]), y = p[1] + (j / steps) * (q[1] - p[1]);
+            let g = Math.atan2(y, x);
+            while (g - f > Math.PI) g -= 2 * Math.PI; while (f - g > Math.PI) g += 2 * Math.PI;
+            f = g;
+            pts.push([tg[i][0] + sg * (g - f0) / sa, Math.hypot(x, y)]);
+        }
+    }
+    // A face that turns all the way round would meet itself along its seam, and
+    // the kernel reads a trim-rim edge back from its points in space: past a third
+    // of a turn, the part goes to the kernel as strips of at most a third each.
+    const strips = Math.max(1, Math.ceil((tMax - tMin) / ((2 * Math.PI) / 3) - 1e-9));
+    const polys = strips === 1 ? [pts] : Array.from({ length: strips }, (_, i) => clipStrip(pts, tMin + ((tMax - tMin) * i) / strips, tMin + ((tMax - tMin) * (i + 1)) / strips)).filter((q) => q.length >= 3);
+    return { docs: polys.map((poly) => railFace(poly, s, k, gPad)) };
+}
+
+/** The part of a polygon in (angle, distance) between two angles (Sutherland–Hodgman). */
+function clipStrip(poly: V2[], lo: number, hi: number): V2[] {
+    const clip = (pts: V2[], inside: (p: V2) => boolean, cut: (p: V2, q: V2) => V2): V2[] => {
+        const out: V2[] = [];
+        for (let i = 0; i < pts.length; i++) {
+            const p = pts[i], q = pts[(i + 1) % pts.length];
+            if (inside(p)) { out.push(p); if (!inside(q)) out.push(cut(p, q)); } else if (inside(q)) out.push(cut(p, q));
+        }
+        return out;
     };
+    const at = (c: number) => (p: V2, q: V2): V2 => { const f = (c - p[0]) / (q[0] - p[0]); return [c, p[1] + f * (q[1] - p[1])]; };
+    return clip(clip(poly, (p) => p[0] >= lo, at(lo)), (p) => p[0] <= hi, at(hi));
+}
+
+/** One trimmed-rail face on a cylinder or cone, bounded by the polygon `pts` in (angle, distance along the generator). */
+function railFace(pts: V2[], s: Developable & { kind: 'cylinder' | 'cone' }, k: number, gPadAll: number): object {
+    const a = s.axis, e1 = unit(cross(a, Math.abs(a[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])), e2 = cross(a, e1);
+    const base = s.kind === 'cylinder' ? s.center : s.apex;
+    const sa = s.kind === 'cone' ? Math.sin(s.halfAngle) : 0, ca = s.kind === 'cone' ? Math.cos(s.halfAngle) : 1;
+    const ts = pts.map((x) => x[0]), gs = pts.map((x) => x[1]);
+    const tMin = Math.min(...ts), tMax = Math.max(...ts), gMin = Math.min(...gs), gMax = Math.max(...gs);
+    const tPad = Math.max(0, Math.min(0.02, (2 * Math.PI - (tMax - tMin)) / 2)), gPad = Math.max(gPadAll, 1e-9);
+    const t0 = tMin - tPad, sweep = tMax - tMin + 2 * tPad;
+    const g0 = s.kind === 'cone' ? Math.max(gMin - gPad, 0.5 * gMin) : gMin - gPad, g1 = gMax + gPad;
+    const center = (g: number): V3 => {
+        const h = s.kind === 'cylinder' ? g : g * ca;
+        return [base[0] + h * a[0], base[1] + h * a[1], base[2] + h * a[2]];
+    };
+    const radius = (g: number): number => (s.kind === 'cylinder' ? s.radius : g * sa);
+    const ref: V3 = [0, 1, 2].map((i) => Math.cos(t0) * e1[i] + Math.sin(t0) * e2[i]) as V3;
+    const bi = cross(a, ref);
+    const rail = (g: number) => ({ type: 'arc', center: center(g).map((x) => x * k), normal: a, radius: radius(g) * k, startAngle: 0, sweepAngle: sweep, refAxis: ref });
+    const railA = rail(g0), railB = rail(g1);
+    let uv = pts.map(([t, g]): V2 => [(t - t0) / sweep, (g - g0) / (g1 - g0)]);
+    // The face's front is S_u × S_v; its outer loop runs counterclockwise in (u, v).
+    if (area(uv) < 0) uv = uv.reverse();
+    const S = ([u, v]: V2): P3 => {
+        const th = u * sweep, g = g0 + v * (g1 - g0), c = center(g), r = radius(g);
+        return [0, 1, 2].map((i) => (c[i] + r * (Math.cos(th) * ref[i] + Math.sin(th) * bi[i])) * k) as P3;
+    };
+    const host = { railA, railB };
+    return oneFace(uv.map(S), { kind: 'trimmed-rail', railA, railB, sourceKind: 'ruled' },
+        (i) => ({ type: 'trim-rim', host, uvCurve: { type: 'uv-line', start: uv[i], end: uv[(i + 1) % uv.length] }, offset: 0 }));
+}
+
+/** Lay a part flat through the kernel: its outline (and the same corners flat) on its surface, read as one face (or a few strips) and unfolded exactly. */
+export async function kernelPiece(loop: V3[], flat: V2[], s: Developable, metersPerUnit: number): Promise<KernelResult> {
+    await kernelReady();
+    const made = partDocument(loop, flat, s, metersPerUnit);
+    if ('reason' in made) return { ok: false, reason: made.reason };
+    const k = metersPerUnit;
+    const loops: V2[][] = [];
+    let strain = 0, exact = true;
+    for (const doc of made.docs) {
+        const read = loadMesh(doc);
+        if (!read.ok) return { ok: false, reason: `the kernel refused the face: ${read.error.message}` };
+        const laid = unfold(read.mesh, ['f'], { exactOnly: true });
+        const piece = laid.islands[0]?.pieces[0];
+        if (!piece) return { ok: false, reason: `the kernel did not lay it flat: ${laid.refused[0]?.code ?? 'no piece'}` };
+        loops.push(...piece.loops.map((l) => l.map(([x, y]): V2 => [x / k, y / k])));
+        strain = Math.max(strain, piece.strain); exact &&= piece.exact;
+    }
+    return { ok: true, piece: { loops, strain, exact, strips: made.docs.length } };
 }
