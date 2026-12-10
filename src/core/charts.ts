@@ -127,9 +127,9 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
         };
     };
     /** Fit on a sample, but measure the gap at every vertex, so large charts are held to it too. */
-    const fitChart = (ts: number[]): Fit => {
+    const fitChart = (ts: number[], refine = true): Fit => {
         const pt = patchOf(ts);
-        const f = fitDevelopable(pt, opts.gap);
+        const f = fitDevelopable(pt, opts.gap, refine);
         if (f.gap > opts.gap) return f;
         // A chart that folds back on itself is no chart, whatever its gap.
         if (misfacing(f.surface, pt) > (opts.misfacing ?? 1)) return { surface: f.surface, gap: Infinity };
@@ -146,9 +146,11 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
         if (a !== b && sharp.of[t] === sharp.of[u]) { near[a].add(b); near[b].add(a); }
     }
     const heap = new Heap();
+    // Offers use the quick least-squares fit; a pair just over the gap is queued
+    // behind every pair within it and gets the slower minimax fit only if popped.
     const offer = (a: number, b: number): void => {
-        const g = fitChart(tris[a].concat(tris[b])).gap;
-        if (g <= opts.gap) heap.push([g, a, b, stamp[a] * 1e6 + stamp[b]]);
+        const g = fitChart(tris[a].concat(tris[b]), false).gap;
+        if (g <= 2 * opts.gap) heap.push([g, a, b, stamp[a] * 1e6 + stamp[b]]);
     };
     for (let a = 0; a < count; a++) if (alive[a]) for (const b of near[a]) if (a < b && alive[b]) offer(a, b);
     while (heap.size) {
@@ -156,7 +158,8 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
         if (!alive[a] || !alive[b] || st !== stamp[a] * 1e6 + stamp[b]) continue;
         // The union must also lie flat as one piece; if not, these two stay apart.
         const union = tris[a].concat(tris[b]);
-        if (!liesFlat(top, union, fitChart(union).surface)) continue;
+        const f = fitChart(union);
+        if (f.gap > opts.gap || !liesFlat(top, union, f.surface)) continue;
         // b joins a.
         for (const t of tris[b]) of[t] = a;
         tris[a] = tris[a].concat(tris[b]); tris[b] = []; alive[b] = false;
