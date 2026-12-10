@@ -21,7 +21,10 @@ const rows = names.map((m) => {
     const sheets = (k) => readdirSync(src).filter((f) => f.startsWith(`${m}-${k}-sheet`) && f.endsWith('.png')).sort();
     for (const k of ['lamina', 'fitted']) for (const f of [`${m}-${k}-front.png`, `${m}-${k}-back.png`, ...sheets(k)]) copyFileSync(path.join(src, f), path.join(out, 'img', f));
     const fair = a.largestGap <= GAP + 1e-9;
-    return { m, a, b, fair, ratio: a.parts / b.parts, sa: sheets('lamina'), sb: sheets('fitted') };
+    // Fitted pieces before they were folded into nets, from an earlier run if kept (corpus/out/compare/<model>-pieces.json).
+    const pf = path.join(src, `${m}-pieces.json`);
+    const pc = existsSync(pf) ? JSON.parse(readFileSync(pf, 'utf8')).parts : null;
+    return { m, a, b, pc, fair, ratio: a.parts / b.parts, sa: sheets('lamina'), sb: sheets('fitted') };
 });
 const fair = rows.filter((r) => r.fair);
 rows.sort((x, y) => (y.fair - x.fair) || (y.ratio - x.ratio));
@@ -37,7 +40,7 @@ const label = (m) => m.replace(/_/g, ' ').replace(/^xyzrgb /, '');
 const table = rows.map((r) => `<tr class="${r.fair ? '' : 'off'}">
 <td><a href="#${esc(r.m)}">${esc(label(r.m))}</a></td>
 <td class="n">${r.a.triangles.toLocaleString('en-US')}</td>
-<td class="bars"><div class="b0" style="width:${bar(r.a.parts)}"><span>${r.a.parts}</span></div><div class="b1" style="width:${bar(r.b.parts)}"><span>${r.b.parts}</span></div></td>
+<td class="bars"><div class="b0" style="width:${bar(r.a.parts)}"><span>${r.a.parts}</span></div>${r.pc !== null ? `<div class="bp" style="width:${bar(r.pc)}"><span>${r.pc}</span></div>` : ''}<div class="b1" style="width:${bar(r.b.parts)}"><span>${r.b.parts}</span></div></td>
 <td class="n ${r.fair ? (r.ratio >= 1.05 ? 'up' : r.ratio <= 0.95 ? 'down' : '') : ''}">${r.fair ? `${r.ratio.toFixed(2)}×` : '–'}</td>
 <td class="n">${r.a.largestGap.toFixed(1)} → ${r.b.largestGap.toFixed(1)}</td>
 <td class="n">${r.a.sheets} → ${r.b.sheets}</td>
@@ -53,7 +56,7 @@ const side = (r, k, s, title) => `<div class="side">
 </div>`;
 const cards = rows.map((r) => `<section class="card" id="${esc(r.m)}">
 <header><h2>${esc(label(r.m))}</h2><p>${r.a.triangles.toLocaleString('en-US')} triangles · ${r.fair ? `<b>${r.a.parts} → ${r.b.parts} parts</b>, both within ${GAP} mm` : `<b>today's pipeline never reached ${GAP} mm</b> (best: ${r.a.parts} parts at ${r.a.largestGap.toFixed(1)} mm); fitted: ${r.b.parts} parts at ${r.b.largestGap.toFixed(1)} mm`}${NOTE[r.m] ? ` · ${esc(NOTE[r.m])}` : ''}</p></header>
-<div class="pair">${side(r, 'lamina', r.a, 'Before: today\'s pipeline')}${side(r, 'fitted', r.b, 'After: fitted parts')}</div>
+<div class="pair">${side(r, 'lamina', r.a, 'Before: today\'s pipeline')}${side(r, 'fitted', r.b, 'After: fitted, folded into nets')}</div>
 </section>`).join('');
 
 const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -86,7 +89,7 @@ td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 td a{color:var(--ink);font-weight:600}
 tr.off td{color:var(--mute)}
 .bars{width:34%;min-width:180px}.bars div{height:11px;margin:2px 0;position:relative;border-radius:1px}
-.b0{background:var(--b0)}.b1{background:var(--co)}
+.b0{background:var(--b0)}.bp{background:light-dark(#9fb2f5,#34488f)}.b1{background:var(--co)}
 .bars span{position:absolute;left:calc(100% + 6px);top:-4px;font-size:12px;font-variant-numeric:tabular-nums;color:var(--ink)}
 .up{color:var(--up);font-weight:600}.down{color:var(--down);font-weight:600}
 .key{display:flex;gap:18px;font-size:13px;color:var(--mute);margin:10px 0}.key i{display:inline-block;width:12px;height:10px;margin-right:6px;vertical-align:0}
@@ -108,8 +111,8 @@ img{width:100%;display:block;background:#fff;border:1px solid var(--line);cursor
 @media(max-width:600px){table{font-size:13px}.bars{min-width:120px}}
 </style></head><body>
 <div class="strip">
-<h1>Fitted parts halve the part count at the same ${GAP} mm gap</h1>
-<p>Every model in the test corpus, scaled to 200 mm, cut two ways. Before: today's triangulated pipeline at the fewest parts it needs for every part to sit within ${GAP} mm of the model (from the baseline sweep). After: fitted parts, each a plane, cylinder or cone laid flat exactly, at a ${GAP} mm gap. Run ${new Date().toISOString().slice(0, 10)} on PR 6's branch.</p>
+<h1>Fitted parts folded into nets cut the part count ${med(fair.map((r) => r.ratio)).toFixed(1)}× at the same ${GAP} mm gap</h1>
+<p>Every model in the test corpus, scaled to 200 mm, cut two ways. Before: today's triangulated pipeline at the fewest parts it needs for every part to sit within ${GAP} mm of the model (from the baseline sweep). After: fitted pieces, each a plane, cylinder or cone laid flat exactly, at a ${GAP} mm gap, with neighbouring pieces kept joined by a fold wherever their seam lies flat the same way on both (within 0.5 mm) and the net doesn't overlap itself. Run ${new Date().toISOString().slice(0, 10)}.</p>
 <div class="kpis">
 <div><b>${med(fair.map((r) => r.ratio)).toFixed(2)}×</b>median fewer parts</div>
 <div><b>${sumA.toLocaleString('en-US')} → ${sumB.toLocaleString('en-US')}</b>parts, ${fair.length} comparable models</div>
@@ -118,9 +121,9 @@ img{width:100%;display:block;background:#fff;border:1px solid var(--line);cursor
 </div></div>
 <div class="band">
 <h2 style="font-size:24px">Results</h2>
-<div class="key"><span><i style="background:var(--b0)"></i>Before</span><span><i style="background:var(--co)"></i>After</span><span>Bars on a square-root scale. Grey rows: today's pipeline never reached ${GAP} mm, so the counts aren't like for like.</span></div>
+<div class="key"><span><i style="background:var(--b0)"></i>Before</span><span><i style="background:light-dark(#9fb2f5,#34488f)"></i>Fitted pieces, unfolded</span><span><i style="background:var(--co)"></i>After: pieces folded into nets</span><span>Bars on a square-root scale. Grey rows: today's pipeline never reached ${GAP} mm, so the counts aren't like for like.</span></div>
 <div class="scroll"><table><thead><tr><th>Model</th><th class="n">Triangles</th><th>Parts</th><th class="n">Before ÷ after</th><th class="n">Largest gap, mm</th><th class="n">Sheets</th><th class="n">Time</th><th class="n">Cut, m</th></tr></thead><tbody>${table}</tbody></table></div>
-<p>Where fitted does worse: the Möbius strip (one-sided, so it can't be one cylinder), the ogre (fine skin detail makes many small charts, though today's count includes 37 slivers it can't cut) and the fandisk, whose sharp edges already give near-flat faces. Fitted is slower on the fandisk, igea and Nefertiti; elsewhere it is as fast or faster. Gaps: fitted parts lie exactly on their surface, so the gap is the surface's distance from the model; today's parts bend at folds instead.</p>
+<p>${fair.filter((r) => r.b.parts > r.a.parts).map((r) => `${label(r.m)} (${r.a.parts} → ${r.b.parts})`).join(', ') || 'No model'} ${fair.filter((r) => r.b.parts > r.a.parts).length === 1 ? 'is' : 'are'} still worse. Folding helps most where creases are straight (the cube, the fandisk) and on organic models whose pieces meet along nearly straight seams; it barely moves the teapot and torus, whose seams are curved and lie flat differently on each side. Fitted is slower on the fandisk, igea and Nefertiti. Gaps: fitted pieces lie exactly on their surface, so the gap is the surface's distance from the model.</p>
 <div class="jump">${rows.map((r) => `<a href="#${esc(r.m)}">${esc(label(r.m))}</a>`).join('')}</div>
 </div>
 <div class="band">${cards}</div>
