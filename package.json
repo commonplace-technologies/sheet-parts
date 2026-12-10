@@ -13,9 +13,11 @@
     "corpus:fetch": "node corpus/fetch.mjs",
     "corpus": "vitest run --config corpus/vitest.config.ts",
     "corpus:sweep": "CORPUS_SUITE=sweep vitest run --config corpus/vitest.config.ts",
-    "corpus:charts": "CORPUS_SUITE=charts vitest run --config corpus/vitest.config.ts"
+    "corpus:charts": "CORPUS_SUITE=charts vitest run --config corpus/vitest.config.ts",
+    "corpus:kernel": "CORPUS_SUITE=kernel vitest run --config corpus/vitest.config.ts"
   },
   "dependencies": {
+    "@commonplace-technologies/kernel": "0.1.3",
     "three": "^0.181.2"
   },
   "devDependencies": {
