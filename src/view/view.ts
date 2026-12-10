@@ -139,7 +139,11 @@ export class View {
     private scaleKey = '';
     private readonly onPick: (ray: PickRay | null) => void;
 
-    constructor(host: HTMLElement, onPick: (ray: PickRay | null) => void) {
+    /** Meters in one world unit: 1 for the kernel (meters), 0.001 for a model in millimeters. */
+    private readonly metersPerUnit: number;
+
+    constructor(host: HTMLElement, onPick: (ray: PickRay | null) => void, metersPerUnit = 1) {
+        this.metersPerUnit = metersPerUnit;
         this.host = host;
         this.onPick = onPick;
         this.renderer = new WebGLRenderer({ antialias: true, alpha: true });
@@ -383,12 +387,12 @@ export class View {
     }
 
     /**
-     * The scale bar: the house length nearest 160 px at the pivot, in meters
-     * (a kernel unit is a meter), drawn as an architect's graphic scale.
+     * The scale bar: the house length nearest 160 px at the pivot, drawn as an
+     * architect's graphic scale. World units are converted by `metersPerUnit`.
      */
     private drawScaleBar(): void {
         const wpp = worldPerPixel(this.camera, this.controls.target, this.host.clientHeight);
-        const reading = wpp > 0 ? scaleBarReading(1 / wpp, 'metric', 'm') : null;
+        const reading = wpp > 0 ? scaleBarReading(1 / (wpp * this.metersPerUnit), 'metric', this.metersPerUnit < 0.01 ? 'mm' : 'm') : null;
         const key = reading ? `${reading.worldLength}|${Math.round(reading.pixelLength)}` : '';
         if (key === this.scaleKey) return;
         this.scaleKey = key;

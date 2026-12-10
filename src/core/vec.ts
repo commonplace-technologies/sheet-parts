@@ -24,8 +24,21 @@ export const cross2 = (a: V2, b: V2): number => a[0] * b[1] - a[1] * b[0];
 export const dist2 = (a: V2, b: V2): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 /** Distance from point p to triangle abc (Ericson, Real-Time Collision Detection §5.1.5, closest point on triangle). */
+/** Distance from p to the segment ab (a point when a = b). */
+export function pointSegmentDistance(p: V3, a: V3, b: V3): number {
+    const ab = sub(b, a), l2 = dot(ab, ab);
+    if (l2 === 0) return dist(p, a);
+    const t = Math.min(1, Math.max(0, dot(sub(p, a), ab) / l2));
+    return dist(p, add(a, scale(ab, t)));
+}
+
 export function pointTriangleDistance(p: V3, a: V3, b: V3, c: V3): number {
     const ab = sub(b, a), ac = sub(c, a), ap = sub(p, a);
+    // A triangle with no area (two corners at one point, as on a slit) is its longest side.
+    const n = cross(ab, ac);
+    if (dot(n, n) <= 1e-12 * Math.max(dot(ab, ab), dot(ac, ac)) ** 2) {
+        return Math.min(pointSegmentDistance(p, a, b), pointSegmentDistance(p, b, c), pointSegmentDistance(p, c, a));
+    }
     const d1 = dot(ab, ap), d2 = dot(ac, ap);
     if (d1 <= 0 && d2 <= 0) return dist(p, a);
     const bp = sub(p, b), d3 = dot(ab, bp), d4 = dot(ac, bp);

@@ -4,7 +4,8 @@ import { DEFAULTS, run } from './pipeline';
 import { scoreTriangulation, spanPolygon } from './patch';
 import { box, egg, tube, twistedBox } from './samples';
 import { selfCrossings, unfoldPatch } from './unfold';
-import { dist, type V3 } from './vec';
+import { topology, yUpToZUp } from './mesh';
+import { dist, pointTriangleDistance, type V3 } from './vec';
 
 /** Every triangulation of a convex-index polygon 0..n−1 (Catalan many). */
 function allTriangulations(a: number, b: number): [number, number, number][][] {
@@ -104,5 +105,25 @@ describe('the whole pipeline', () => {
         const closedCut = dxf.split('\r\n').filter((l, i, a) => l === 'POLYLINE' && a[i + 2] === 'CUT').length;
         expect(closedCut).toBe(6);
         expect(dxf.endsWith('EOF\r\n')).toBe(true);
+    });
+});
+
+describe('degenerate input', () => {
+    it('measures distance to a triangle with no area as distance to its longest side', () => {
+        const a: V3 = [0, 0, 0], b: V3 = [10, 0, 0];
+        // Two corners at one point, as where a slit's two sides meet in a spanning sheet.
+        expect(pointTriangleDistance([5, 3, 0], a, b, b)).toBeCloseTo(3, 12);
+        expect(pointTriangleDistance([5, 3, 0], a, b, a)).toBeCloseTo(3, 12);
+        // Three points on a line.
+        expect(pointTriangleDistance([-4, 3, 0], a, [5, 0, 0], b)).toBeCloseTo(5, 12);
+        expect(pointTriangleDistance([1, 1, 1], a, a, a)).toBeCloseTo(Math.sqrt(3), 12);
+    });
+
+    it('turns a Y-up mesh Z-up without turning its faces inside out', () => {
+        const yUp = { pos: Float64Array.from([0, 0, 0, 1, 0, 0, 0, 0, -1]), tri: Uint32Array.from([0, 1, 2]) };
+        // Facing +Y (up) before; facing +Z (up) after.
+        expect(topology(yUp).normal[1]).toBeCloseTo(1, 12);
+        const t = topology(yUpToZUp(yUp));
+        expect(t.normal[2]).toBeCloseTo(1, 12);
     });
 });

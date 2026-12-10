@@ -9,7 +9,7 @@ import './sheet-parts.css';
 import { View, type ViewName } from './view/view';
 import { modelDrawing, partsDrawing } from './draw';
 import { sheetSvg, toDxf } from './core/export';
-import { bounds, type TriMesh } from './core/mesh';
+import { bounds, yUpToZUp, type TriMesh } from './core/mesh';
 import { readMeshFile } from './core/obj';
 import { DEFAULTS, run, type Params, type Result } from './core/pipeline';
 import { SAMPLES } from './core/samples';
@@ -18,10 +18,12 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 const status = $('status');
 const viewHost = $<HTMLDivElement>('view');
 const flatPane = $<HTMLDivElement>('flat');
-const view = new View(viewHost, () => {});
+const view = new View(viewHost, () => {}, 0.001);
 
 type Show = 'model' | 'parts' | 'sheets';
 let show: Show = 'parts';
+/** The mesh as read, and as used: turned Z-up when the file is Y-up. */
+let source: TriMesh | null = null;
 let mesh: TriMesh | null = null;
 let meshName = '';
 let result: Result | null = null;
@@ -35,6 +37,8 @@ for (const [id, fmt] of sliders) {
     const input = $<HTMLInputElement>(id), out = $<HTMLOutputElement>(`${id}-out`);
     input.addEventListener('input', () => { out.value = fmt(Number(input.value)); schedule(); });
 }
+$('up').addEventListener('change', () => { orient(); fitNext = true; schedule(); });
+function orient(): void { mesh = source && ($<HTMLSelectElement>('up').value === 'y' ? yUpToZUp(source) : source); }
 for (const id of ['units', 'sheet', 'autosplit']) $(id).addEventListener('change', () => { fitNext = id === 'units'; schedule(); });
 
 function params(): Params {
@@ -170,8 +174,10 @@ $('export-svg').addEventListener('click', () => {
     for (let s = 0; s < result.sheets.count; s++) download(`${baseName()}-sheet-${s + 1}.svg`, sheetSvg(result.drawn, result.sheets, s, true), 'image/svg+xml');
 });
 
-function open(name: string, m: TriMesh, units?: string, parts?: number): void {
-    mesh = m; meshName = name; fitNext = true;
+function open(name: string, m: TriMesh, units?: string, parts?: number, up?: 'y' | 'z'): void {
+    source = m; meshName = name; fitNext = true;
+    if (up) $<HTMLSelectElement>('up').value = up;
+    orient();
     $('file-name').textContent = name;
     if (units) $<HTMLSelectElement>('units').value = units;
     if (parts !== undefined) { const p = $<HTMLInputElement>('parts'); p.value = String(parts); p.dispatchEvent(new Event('input')); }
@@ -199,5 +205,5 @@ drop.addEventListener('drop', (e) => {
 
 const sample = $<HTMLSelectElement>('sample');
 sample.append(...SAMPLES.map((s, i) => new Option(s.name, String(i))));
-sample.addEventListener('change', () => { const s = SAMPLES[Number(sample.value)]; open(s.name, s.make(), '1', s.parts); });
-open(SAMPLES[0].name, SAMPLES[0].make(), '1', SAMPLES[0].parts);
+sample.addEventListener('change', () => { const s = SAMPLES[Number(sample.value)]; open(s.name, s.make(), '1', s.parts, 'z'); });
+open(SAMPLES[0].name, SAMPLES[0].make(), '1', SAMPLES[0].parts, 'z');
