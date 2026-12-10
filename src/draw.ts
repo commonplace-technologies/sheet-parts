@@ -64,8 +64,7 @@ export function partsDrawing(r: Result, minFoldDeg: number): MeshDrawing {
         if (part.shape) {
             for (const [a, c, d] of part.shape) triangle(b, a, c, d);
             b.faceIds.push(`part ${i + 1}`); b.faceStarts.push(b.positions.length / 3); b.faceColors.push(partColor(r.regionColor[part.region]));
-            const pts = part.outline.points.map((q) => q.p);
-            edge(b, `outline ${i + 1}`, 0, [...pts, pts[0]]);
+            shapeLines(b, r, i, minFold);
             return;
         }
         if (!part.patch) return;
@@ -78,4 +77,83 @@ export function partsDrawing(r: Result, minFoldDeg: number): MeshDrawing {
         for (const f of part.folds) if (Math.abs(f.angle) > minFold) edge(b, `bend ${i + 1}.${f.a}-${f.b}`, f.angle > 0 ? 2 : 3, [pts[f.a], pts[f.b]]);
     });
     return finish(b, 'Parts', `${r.drawn.length} parts`);
+}
+
+/**
+ * A fitted part's lines, drawn on the face as it is drawn (each triangle on its own
+ * piece's surface): the cut edge, including slits that open a wrapped piece, as
+ * closed runs, and the folds between the pieces of a net, valley or mountain.
+ */
+function shapeLines(b: Builder, r: Result, i: number, minFold: number): void {
+    const part = r.parts[i], shape = part.shape!, tris = part.outline.tris, top = r.top, m = top.mesh;
+    const index = new Map<number, number>();
+    tris.forEach((t, k) => index.set(t, k));
+    const slit = new Set(part.outline.cuts.map(([a, c]) => `${Math.min(a, c)}:${Math.max(a, c)}`));
+    const corner = (j: number, v: number): V3 => shape[j][[0, 1, 2].find((k) => m.tri[3 * tris[j] + k] === v)!];
+    const p = (v: number): V3 => [m.pos[3 * v], m.pos[3 * v + 1], m.pos[3 * v + 2]];
+    const near = (x: V3, y: V3): boolean => Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) < 1e-6 * r.diagonal;
+    // Cut-edge sides, by the vertex they start from.
+    const out = new Map<number, { to: number; a: V3; c: V3 }[]>();
+    tris.forEach((t, j) => {
+        for (let k = 0; k < 3; k++) {
+            const v = m.tri[3 * t + k], w = m.tri[3 * t + (k + 1) % 3], tw = top.twin[3 * t + k];
+            const o = tw < 0 ? undefined : index.get(Math.floor(tw / 3));
+            const a = shape[j][k], c = shape[j][(k + 1) % 3];
+            if (o === undefined || slit.has(`${Math.min(v, w)}:${Math.max(v, w)}`)) {
+                (out.get(v) ?? out.set(v, []).get(v)!).push({ to: w, a, c });
+                continue;
+            }
+            if (tris[o] < t) continue;
+            const a2 = corner(o, v), c2 = corner(o, w);
+            if (near(a, a2) && near(c, c2)) continue;
+            // Two pieces of a net meet here: a fold, its sense from the model (convex folds are mountains).
+            const n = [top.normal[3 * t], top.normal[3 * t + 1], top.normal[3 * t + 2]];
+            const y = p(m.tri[3 * tris[o]] !== v && m.tri[3 * tris[o]] !== w ? m.tri[3 * tris[o]] : m.tri[3 * tris[o] + 1] !== v && m.tri[3 * tris[o] + 1] !== w ? m.tri[3 * tris[o] + 1] : m.tri[3 * tris[o] + 2]);
+            const pv = p(v), side = n[0] * (y[0] - pv[0]) + n[1] * (y[1] - pv[1]) + n[2] * (y[2] - pv[2]);
+            const nu = [top.normal[3 * tris[o]], top.normal[3 * tris[o] + 1], top.normal[3 * tris[o] + 2]];
+            const angle = Math.acos(Math.max(-1, Math.min(1, n[0] * nu[0] + n[1] * nu[1] + n[2] * nu[2])));
+            if (angle <= minFold) continue;
+            const mid = (x: V3, z: V3): V3 => [(x[0] + z[0]) / 2, (x[1] + z[1]) / 2, (x[2] + z[2]) / 2];
+            edge(b, `fold ${i + 1}.${v}-${w}`, side < 0 ? 3 : 2, [mid(a, a2), mid(c, c2)]);
+        }
+    });
+    // Chain the cut-edge sides into runs, each drawn as one line.
+    let run = 0;
+    for (const [v0, list] of out) {
+        while (list.length) {
+            const pts: V3[] = [];
+            let s = list.pop()!;
+            pts.push(s.a, s.c);
+            for (let guard = 0; guard < 1e6; guard++) {
+                const next = out.get(s.to);
+                if (!next || !next.length) break;
+                s = next.pop()!;
+                if (!near(pts[pts.length - 1], s.a)) pts.push(s.a);
+                pts.push(s.c);
+                if (s.to === v0 && !(out.get(v0)?.length)) break;
+            }
+            edge(b, `outline ${i + 1}.${run++}`, 0, thin3(pts, r.outlines.tolerance));
+        }
+    }
+}
+
+/** Ramer–Douglas–Peucker in space, ends kept: the outline thinned as the sheet's cut line is. */
+function thin3(pts: V3[], tol: number): V3[] {
+    if (pts.length < 3 || !(tol > 0)) return pts;
+    const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+    const stack: [number, number][] = [[0, pts.length - 1]];
+    while (stack.length) {
+        const [i, j] = stack.pop()!;
+        if (j <= i + 1) continue;
+        const a = pts[i], d = [pts[j][0] - a[0], pts[j][1] - a[1], pts[j][2] - a[2]], dl = Math.hypot(d[0], d[1], d[2]);
+        let worst = -1, wi = -1;
+        for (let k = i + 1; k < j; k++) {
+            const q = [pts[k][0] - a[0], pts[k][1] - a[1], pts[k][2] - a[2]];
+            const c = [q[1] * d[2] - q[2] * d[1], q[2] * d[0] - q[0] * d[2], q[0] * d[1] - q[1] * d[0]];
+            const e = dl > 0 ? Math.hypot(c[0], c[1], c[2]) / dl : Math.hypot(q[0], q[1], q[2]);
+            if (e > worst) { worst = e; wi = k; }
+        }
+        if (worst > tol) { keep[wi] = 1; stack.push([i, wi], [wi, j]); }
+    }
+    return pts.filter((_, k) => keep[k]);
 }
