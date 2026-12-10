@@ -126,11 +126,11 @@ function showResult(r: Result, p: Params): void {
         $('ro-gap').textContent = `${mm(Math.max(0, ...r.parts.map((q) => q.deviation)))} mm`;
         const b = bounds(mesh);
         $('ro-size').textContent = b.size.map((s) => mm(s * p.unit)).join(' × ') + ' mm';
-        $('ro-tris').textContent = String(r.top.nT);
+        $('ro-tris').textContent = String(r.model.nT);
         const checks: string[] = [];
-        if (r.top.open) checks.push(`${r.top.open} open edges`);
-        if (r.top.flipped) checks.push(`${r.top.flipped} edges between faces facing opposite ways`);
-        if (r.top.nonManifold.length) checks.push(`${r.top.nonManifold.length} edges shared by three or more faces`);
+        if (r.model.open) checks.push(`${r.model.open} open edges`);
+        if (r.model.flipped) checks.push(`${r.model.flipped} edges between faces facing opposite ways`);
+        if (r.model.nonManifold.length) checks.push(`${r.model.nonManifold.length} edges shared by three or more faces`);
         $('ro-checks').textContent = checks.length ? checks.join('. ') + '.' : 'A clean shell.';
         renderTable(r);
         render();

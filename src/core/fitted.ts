@@ -10,6 +10,8 @@ import { developableCharts } from './charts';
 import { developChart, type FlatPiece } from './develop';
 import { foldedNets, type FoldLine } from './nets';
 import { projectTo, type Developable } from './developable';
+import { straightenSeams } from './straighten';
+import { selfCrossings } from './unfold';
 export { projectTo };
 import { centroid, cutPath } from './joins';
 import { vtx, type MeshTopology } from './mesh';
@@ -35,6 +37,8 @@ export interface FittedPart {
 }
 
 export interface Fitted {
+    /** The mesh the parts are made of: the input, with triangles split where seams were cut straight. */
+    top: MeshTopology;
     regions: Regions;
     outlines: Outlines;
     parts: FittedPart[];
@@ -97,8 +101,16 @@ function traceLoops(top: MeshTopology, piece: FlatPiece, pieceOf: Int32Array): {
     return { loops, neighbor };
 }
 
-export function fittedParts(top: MeshTopology, sharp: Regions, opts: { gap: number; detail: number; flapDepth: number; fold?: number; room?: V2 }): Fitted {
-    const charts = developableCharts(top, sharp, { gap: opts.gap });
+export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: number; detail: number; flapDepth: number; fold?: number; room?: V2; straighten?: boolean }): Fitted {
+    const charts = developableCharts(top0, sharp, { gap: opts.gap });
+    // Seams cut straight through the triangles they cross, where both sides stay within the gap.
+    let top = top0;
+    if (opts.straighten !== false) {
+        const region = new Int32Array(charts.count);
+        for (let t = 0; t < top0.nT; t++) region[charts.of[t]] = sharp.of[t];
+        const st = straightenSeams(top0, charts.of, (c) => charts.fits[c].surface, opts.gap, (a, b) => region[a] === region[b]);
+        top = st.top; charts.of = st.of;
+    }
     const byChart: number[][] = Array.from({ length: charts.count }, () => []);
     for (let t = 0; t < top.nT; t++) byChart[charts.of[t]].push(t);
     let pieces: { piece: FlatPiece; chart: number; gap: number; folds: FoldLine[]; count: number }[] = [];
@@ -133,7 +145,7 @@ export function fittedParts(top: MeshTopology, sharp: Regions, opts: { gap: numb
         loops.sort((a, b) => Math.abs(area2(b.flat)) - Math.abs(area2(a.flat)));
         const mirror = loops.length > 0 && area2(loops[0].flat) < 0;
         const fix = (p: V2): V2 => (mirror ? [-p[0], p[1]] : [p[0], p[1]]);
-        const thinned = loops.map((loop) => {
+        const thinLoop = (loop: (typeof loops)[number], detail: number): { flat: V2[]; verts: number[]; seam: number[] } => {
             // Thin each run of sides with one neighbor, keeping the corners where the neighbor changes.
             const n = loop.flat.length;
             const flat = loop.flat.map(fix);
@@ -144,10 +156,15 @@ export function fittedParts(top: MeshTopology, sharp: Regions, opts: { gap: numb
                 let j = i + 1;
                 while (j < n && loop.seam[(start + j) % n] === loop.seam[(start + i) % n]) j++;
                 const run = Array.from({ length: j - i + 1 }, (_, q) => flat[(start + i + q) % n]);
-                for (const q of thin(run, opts.detail).slice(0, -1)) keep.push((start + i + q) % n);
+                for (const q of thin(run, detail).slice(0, -1)) keep.push((start + i + q) % n);
                 i = j;
             }
             return { flat: keep.map((i) => flat[i]), verts: keep.map((i) => loop.verts[i]), seam: keep.map((i) => loop.seam[i]) };
+        };
+        // Thinning may cut across a narrow neck: thin less where the outline would cross itself.
+        const thinned = loops.map((loop) => {
+            for (const d of [opts.detail, opts.detail / 4]) { const t = thinLoop(loop, d); if (selfCrossings(t.flat) === 0) return t; }
+            return thinLoop(loop, 0);
         });
         const outer = thinned[0];
         const seamOfSide = outer.seam.map((nb) => (nb < 0 ? -1 : seamFor(r, nb)));
@@ -161,7 +178,7 @@ export function fittedParts(top: MeshTopology, sharp: Regions, opts: { gap: numb
         });
         parts.push({ region: r, outline, flat: outer.flat, holes: thinned.slice(1).map((l) => l.flat), surface, gap, shape, folds: folds.map((f) => ({ a: fix(f.a), b: fix(f.b), angle: f.angle })), pieces: count });
     });
-    return { regions, outlines: { regions: outlines, seams, tolerance: opts.detail }, parts };
+    return { top, regions, outlines: { regions: outlines, seams, tolerance: opts.detail }, parts };
 }
 
 /** The cut path of a fitted part: its outer outline with glue flaps (`joins.ts`). */

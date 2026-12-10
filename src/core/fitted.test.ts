@@ -51,6 +51,20 @@ describe('fitted method', () => {
         }
     });
 
+    it('cuts the twisted box\'s seams straight: fewer corners, same parts, within the gap', () => {
+        const opts = { ...DEFAULTS, method: 'fitted' as const, fitGap: 1, fitFold: 0 };
+        const stepped = run(twistedBox(120, 200), { ...opts, fitStraight: false });
+        const straight = run(twistedBox(120, 200), opts);
+        const corners = (r: typeof straight): number => r.parts.reduce((n, p) => n + p.flat!.length, 0);
+        expect(straight.top.nT).toBeGreaterThan(stepped.top.nT);
+        expect(straight.parts.length).toBeLessThanOrEqual(stepped.parts.length);
+        expect(corners(straight)).toBeLessThan(0.8 * corners(stepped));
+        for (const p of straight.parts) {
+            expect(p.deviation).toBeLessThanOrEqual(1 + 1e-9);
+            expect(selfCrossings(p.flat!)).toBe(0);
+        }
+    });
+
     it('unrolls an open tube into one part glued to itself', () => {
         const r = run(tube(60, 150), { ...DEFAULTS, method: 'fitted', fitGap: 0.5 });
         expect(r.parts).toHaveLength(1);

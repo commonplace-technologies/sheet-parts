@@ -254,11 +254,16 @@ function bisect(top: MeshTopology, tris: number[]): number[][] {
 export function stretched(top: MeshTopology, tris: number[], corners: V2[], s: Developable): boolean {
     const m = top.mesh, at = new Map<number, V3>();
     const on = (v: number): V3 => { let q = at.get(v); if (!q) at.set(v, (q = projectTo(s, vtx(m, v)))); return q; };
-    for (let i = 0; i < tris.length; i++) for (let k = 0; k < 3; k++) {
-        const a = on(m.tri[3 * tris[i] + k]), b = on(m.tri[3 * tris[i] + (k + 1) % 3]);
-        const fa = corners[3 * i + k], fb = corners[3 * i + (k + 1) % 3];
-        const d3 = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), d2 = Math.hypot(fb[0] - fa[0], fb[1] - fa[1]);
-        if (Math.abs(d2 - d3) > 0.25 * d3 + 1e-9) return true;
+    const d3 = new Float64Array(3), d2 = new Float64Array(3);
+    for (let i = 0; i < tris.length; i++) {
+        for (let k = 0; k < 3; k++) {
+            const a = on(m.tri[3 * tris[i] + k]), b = on(m.tri[3 * tris[i] + (k + 1) % 3]);
+            const fa = corners[3 * i + k], fb = corners[3 * i + (k + 1) % 3];
+            d3[k] = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]); d2[k] = Math.hypot(fb[0] - fa[0], fb[1] - fa[1]);
+        }
+        // Measured against the triangle's size too: a sliver's short side is all rounding.
+        const size = d3[0] + d3[1] + d3[2];
+        for (let k = 0; k < 3; k++) if (Math.abs(d2[k] - d3[k]) > 0.25 * d3[k] + 0.02 * size + 1e-9) return true;
     }
     return false;
 }
