@@ -67,6 +67,9 @@ function fitsIn(pts: V2[], w: number, h: number): boolean {
     return false;
 }
 
+/** The shortest seam two pieces fold along, as a fraction of the smaller piece's size (the square root of its area). */
+const HINGE = 0.25;
+
 /** `room`: the largest net, w × h (a sheet less its margins and flaps); a join that would not fit is skipped. */
 export function foldedNets(top: MeshTopology, pieces: FlatPiece[], pieceOf: Int32Array, tol: number, room: V2 = [Infinity, Infinity]): { nets: Net[]; netOf: Int32Array } {
     const m = top.mesh;
@@ -108,7 +111,16 @@ export function foldedNets(top: MeshTopology, pieces: FlatPiece[], pieceOf: Int3
         for (const [sa, sb] of e.sides) { const q = ends(e.a, sa, e.b, sb, fa, fb); from.push(...q.from); to.push(...q.to); }
         return { from, to };
     };
-    const candidates = [...pairs.values()].filter((e) => { const q = seamPoints(e, frames[e.a], frames[e.b]); return fit(q.from, q.to).miss <= tol; }).sort((x, y) => y.len - x.len);
+    // A join needs a hinge worth folding: a piece touching along a sliver would hang off a corner.
+    const size = pieces.map((p) => {
+        let a = 0;
+        for (let i = 0; i < p.tris.length; i++) {
+            const [A, B, C] = [p.corners[3 * i], p.corners[3 * i + 1], p.corners[3 * i + 2]];
+            a += Math.abs((B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0])) / 2;
+        }
+        return Math.sqrt(a);
+    });
+    const candidates = [...pairs.values()].filter((e) => e.len >= HINGE * Math.min(size[e.a], size[e.b])).filter((e) => { const q = seamPoints(e, frames[e.a], frames[e.b]); return fit(q.from, q.to).miss <= tol; }).sort((x, y) => y.len - x.len);
 
     const parent = pieces.map((_, i) => i);
     const find = (x: number): number => (parent[x] === x ? x : (parent[x] = find(parent[x])));

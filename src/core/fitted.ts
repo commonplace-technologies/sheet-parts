@@ -156,7 +156,8 @@ export function fittedParts(top: MeshTopology, sharp: Regions, opts: { gap: numb
         outlines.push(outline);
         const shape = piece.tris.map((t): [V3, V3, V3] => {
             const m = top.mesh;
-            return [0, 1, 2].map((k) => projectTo(surface, vtx(m, m.tri[3 * t + k]))) as [V3, V3, V3];
+            // Each triangle onto its own chart's surface: a folded net spans several.
+            return [0, 1, 2].map((k) => projectTo(charts.fits[charts.of[t]].surface, vtx(m, m.tri[3 * t + k]))) as [V3, V3, V3];
         });
         parts.push({ region: r, outline, flat: outer.flat, holes: thinned.slice(1).map((l) => l.flat), surface, gap, shape, folds: folds.map((f) => ({ a: fix(f.a), b: fix(f.b), angle: f.angle })), pieces: count });
     });

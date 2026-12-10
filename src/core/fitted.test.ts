@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS, run } from './pipeline';
-import { box, egg, tube } from './samples';
+import { box, egg, tube, twistedBox } from './samples';
+import { vtx } from './mesh';
 import { selfCrossings } from './unfold';
 
 describe('fitted method', () => {
@@ -34,6 +35,20 @@ describe('fitted method', () => {
             expect(selfCrossings(p.flat!)).toBe(0);
         }
         expect(r.sheets.placed).toHaveLength(r.drawn.length);
+    });
+
+    it('shows every folded net on the model, within the gap, on the twisted box', () => {
+        const r = run(twistedBox(120, 200), { ...DEFAULTS, method: 'fitted', fitGap: 4 });
+        expect(r.parts.some((p) => (p.pieces ?? 1) > 1)).toBe(true);
+        const m = r.top.mesh;
+        for (const p of r.parts) {
+            expect(p.shape).toHaveLength(p.outline.tris.length);
+            p.shape!.forEach((tri, i) => tri.forEach((q, k) => {
+                const v = vtx(m, m.tri[3 * p.outline.tris[i] + k]);
+                expect(Math.hypot(q[0] - v[0], q[1] - v[1], q[2] - v[2])).toBeLessThanOrEqual(4 + 1e-6);
+            }));
+            expect(selfCrossings(p.flat!)).toBe(0);
+        }
     });
 
     it('unrolls an open tube into one part glued to itself', () => {
