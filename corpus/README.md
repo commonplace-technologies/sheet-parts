@@ -10,7 +10,16 @@ npm run corpus         # run all; writes corpus/out/report.md, report.csv and sh
 Each model is scaled to 200 mm on its longest side and run at *Parts* Auto and 24.
 A run fails only on what is always a bug: a throw, a gap that is not a number, or a
 flat part that overlaps itself without being flagged. Everything else is reported.
-Set `CORPUS_DIR` to run another folder of OBJ or STL files.
+Set `CORPUS_DIR` to run another folder of OBJ or STL files, and `CORPUS_ONLY=spot,cow` to run some of them.
+
+Two more suites measure part counts at a fixed gap (`CORPUS_GAP`, default 4 mm):
+
+```sh
+npm run corpus:sweep   # today's pipeline: fewest parts with every gap ≤ 4 mm → out/baseline.md, baseline.json
+npm run corpus:charts  # developable charts (src/core/charts.ts) at the same gap, against the baseline → out/charts.md
+```
+
+The sweep doubles *Parts* from 8, then bisects, within `CORPUS_BUDGET_S` seconds per model (default 240).
 
 | Model | Source | Tests |
 |---|---|---|
