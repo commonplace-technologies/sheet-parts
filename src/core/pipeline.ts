@@ -5,6 +5,7 @@
  */
 import { cutPath, centroid, type CutPath } from './joins';
 import { fittedCut, fittedParts } from './fitted';
+import type { FoldLine } from './nets';
 import { packSheets, type Sheets } from './layout';
 import { bounds, topology, type MeshTopology, type TriMesh } from './mesh';
 import { buildOutlines, type Outlines, type RegionOutline } from './outline';
@@ -44,12 +45,14 @@ export interface Params {
     method: 'fitted' | 'lamina';
     /** Fitted method: the largest distance from the model to a part, model units after `unit`. */
     fitGap: number;
+    /** Fitted method: join neighbouring pieces into folded nets where their seam's flat images match within this, mm; 0 for one piece per part. */
+    fitFold: number;
 }
 
 export const DEFAULTS: Params = {
     unit: 1, sharpDeg: 30, targetParts: 0, flex: 0.5, detail: 0.004, maxPoints: 60,
     flapDepth: 8, minFoldDeg: 1, sheetW: 610, sheetH: 457, margin: 10, gap: 6, autoSplit: true,
-    method: 'lamina', fitGap: 4,
+    method: 'lamina', fitGap: 4, fitFold: 0.5,
 };
 
 export interface PartResult {
@@ -71,6 +74,8 @@ export interface PartResult {
     /** Fitted parts: the piece on its surface, for drawing, and its holes, flat. */
     shape?: [V3, V3, V3][];
     holes?: V2[][];
+    /** Fitted folded nets: fold lines given as flat segments, not by `folds`' outline indices. */
+    creases?: FoldLine[];
 }
 
 export interface Result {
@@ -147,14 +152,15 @@ export function run(input: TriMesh, p: Params): Result {
     return finish(regions, outlines, parts);
 
     function runFitted(): Result {
-        const f = fittedParts(top, sharp, { gap: p.fitGap, detail: p.detail * diag, flapDepth: p.flapDepth });
+        const f = fittedParts(top, sharp, { gap: p.fitGap, detail: p.detail * diag, flapDepth: p.flapDepth, fold: p.fitFold,
+            room: [p.sheetW - 2 * p.margin - 2 * p.flapDepth, p.sheetH - 2 * p.margin - 2 * p.flapDepth] });
         const fparts: PartResult[] = f.parts.map((q) => {
             const c = fittedCut(q, f.outlines.seams, p.flapDepth);
             let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
             for (const v of c.cut) { x0 = Math.min(x0, v[0]); y0 = Math.min(y0, v[1]); x1 = Math.max(x1, v[0]); y1 = Math.max(y1, v[1]); }
             return {
                 region: q.region, outline: q.outline, flat: q.flat, folds: [], crossings: 0, deviation: q.gap,
-                cut: { cut: c.cut, score: c.score }, size: [x1 - x0, y1 - y0], shape: q.shape, holes: q.holes,
+                cut: { cut: c.cut, score: c.score }, size: [x1 - x0, y1 - y0], shape: q.shape, holes: q.holes, creases: q.folds,
             };
         });
         return finish(f.regions, f.outlines, fparts);
@@ -167,7 +173,10 @@ export function run(input: TriMesh, p: Params): Result {
     parts.forEach((part, i) => {
         if (!part.flat || !part.cut) return;
         const minFold = (p.minFoldDeg * Math.PI) / 180;
-        const lines = (sign: number): [V2, V2][] => part.folds.filter((f) => f.angle * sign > minFold).map((f) => [part.flat![f.a], part.flat![f.b]]);
+        const lines = (sign: number): [V2, V2][] => [
+            ...part.folds.filter((f) => f.angle * sign > minFold).map((f): [V2, V2] => [part.flat![f.a], part.flat![f.b]]),
+            ...(part.creases ?? []).filter((f) => f.angle * sign > minFold).map((f): [V2, V2] => [f.a, f.b]),
+        ];
         const small = Math.min(part.size[0], part.size[1]);
         drawn.push({
             cut: part.cut.cut, score: part.cut.score, valley: lines(1), mountain: lines(-1),

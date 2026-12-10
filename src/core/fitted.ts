@@ -8,6 +8,7 @@
  */
 import { developableCharts } from './charts';
 import { developChart, type FlatPiece } from './develop';
+import { foldedNets, type FoldLine } from './nets';
 import type { Developable } from './developable';
 import { centroid, cutPath } from './joins';
 import { vtx, type MeshTopology } from './mesh';
@@ -26,6 +27,10 @@ export interface FittedPart {
     gap: number;
     /** The piece's triangles projected onto its surface, for drawing. */
     shape: [V3, V3, V3][];
+    /** Fold lines where pieces of a folded net (`nets.ts`) stay joined, flat. */
+    folds: FoldLine[];
+    /** How many developable pieces the part holds (more than one in a folded net). */
+    pieces: number;
 }
 
 export interface Fitted {
@@ -108,14 +113,22 @@ function traceLoops(top: MeshTopology, piece: FlatPiece, pieceOf: Int32Array): {
     return { loops, neighbor };
 }
 
-export function fittedParts(top: MeshTopology, sharp: Regions, opts: { gap: number; detail: number; flapDepth: number }): Fitted {
+export function fittedParts(top: MeshTopology, sharp: Regions, opts: { gap: number; detail: number; flapDepth: number; fold?: number; room?: V2 }): Fitted {
     const charts = developableCharts(top, sharp, { gap: opts.gap });
     const byChart: number[][] = Array.from({ length: charts.count }, () => []);
     for (let t = 0; t < top.nT; t++) byChart[charts.of[t]].push(t);
-    const pieces: { piece: FlatPiece; chart: number }[] = [];
-    for (let c = 0; c < charts.count; c++) for (const piece of developChart(top, byChart[c], charts.fits[c].surface)) pieces.push({ piece, chart: c });
-    const of = new Int32Array(top.nT);
+    let pieces: { piece: FlatPiece; chart: number; gap: number; folds: FoldLine[]; count: number }[] = [];
+    for (let c = 0; c < charts.count; c++) for (const piece of developChart(top, byChart[c], charts.fits[c].surface)) pieces.push({ piece, chart: c, gap: charts.fits[c].gap, folds: [], count: 1 });
+    let of: Int32Array = new Int32Array(top.nT);
     pieces.forEach(({ piece }, r) => { for (const t of piece.tris) of[t] = r; });
+    // Folded nets: neighbours whose seam lies flat alike stay joined, with a fold line between them.
+    if (opts.fold && opts.fold > 0) {
+        const { nets, netOf } = foldedNets(top, pieces.map((q) => q.piece), of, opts.fold, opts.room);
+        pieces = nets.map((n) => ({
+            piece: n.piece, chart: pieces[n.members[0]].chart, gap: Math.max(...n.members.map((x) => pieces[x].gap)), folds: n.folds, count: n.members.length,
+        }));
+        of = netOf;
+    }
     const regions: Regions = { of, count: pieces.length };
 
     // Seams: one per pair of pieces that share sides, and one per piece that wraps; numbered from 1.
@@ -129,7 +142,7 @@ export function fittedParts(top: MeshTopology, sharp: Regions, opts: { gap: numb
 
     const parts: FittedPart[] = [];
     const outlines: RegionOutline[] = [];
-    pieces.forEach(({ piece, chart }, r) => {
+    pieces.forEach(({ piece, chart, gap, folds, count }, r) => {
         const surface = charts.fits[chart].surface;
         const { loops } = traceLoops(top, piece, of);
         // Outer loop: the largest; lay it counterclockwise (outside up), mirroring the piece if need be.
@@ -161,7 +174,7 @@ export function fittedParts(top: MeshTopology, sharp: Regions, opts: { gap: numb
             const m = top.mesh;
             return [0, 1, 2].map((k) => projectTo(surface, vtx(m, m.tri[3 * t + k]))) as [V3, V3, V3];
         });
-        parts.push({ region: r, outline, flat: outer.flat, holes: thinned.slice(1).map((l) => l.flat), surface, gap: charts.fits[chart].gap, shape });
+        parts.push({ region: r, outline, flat: outer.flat, holes: thinned.slice(1).map((l) => l.flat), surface, gap, shape, folds: folds.map((f) => ({ a: fix(f.a), b: fix(f.b), angle: f.angle })), pieces: count });
     });
     return { regions, outlines: { regions: outlines, seams, tolerance: opts.detail }, parts };
 }

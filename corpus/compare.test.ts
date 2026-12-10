@@ -5,7 +5,7 @@
  * (<model>-<method>.json), its parts on the model (mesh.bin, .col.bin,
  * .edge.bin, for corpus/render.mjs), and its sheets as SVG.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'vitest';
 import { sheetSvg } from '../src/core/export';
@@ -36,8 +36,10 @@ describe.each(CASES)('$name', (c) => {
         { method: 'lamina' as const, params: { ...DEFAULTS, method: 'lamina' as const, targetParts: asked } },
         { method: 'fitted' as const, params: { ...DEFAULTS, method: 'fitted' as const, fitGap: GAP } },
     ];
-    it.each(runs)('$method', ({ method, params }) => {
-        if (method === 'lamina') {
+    // `CORPUS_METHODS=fitted` reruns one method only.
+    const only = process.env.CORPUS_METHODS?.split(',');
+    it.each(runs.filter((x) => !only || only.includes(x.method)))('$method', ({ method, params }) => {
+        if (method === 'lamina' || !existsSync(path.join(outDir, `${c.name}.mesh.bin`))) {
             const buf = Buffer.alloc(8 + mesh.pos.length * 4 + mesh.tri.length * 4);
             buf.writeUInt32LE(mesh.pos.length / 3, 0); buf.writeUInt32LE(mesh.tri.length / 3, 4);
             mesh.pos.forEach((x, i) => buf.writeFloatLE(x, 8 + 4 * i));
@@ -71,6 +73,7 @@ describe.each(CASES)('$name', (c) => {
             else if (r.regions.of[o] !== r.regions.of[t]) edges.push(a, b2);
         }
         writeFileSync(path.join(outDir, `${c.name}-${method}.edge.bin`), Buffer.from(new Uint32Array(edges).buffer));
+        for (const f of readdirSync(outDir)) if (f.startsWith(`${c.name}-${method}-sheet`)) rmSync(path.join(outDir, f));
         for (let s = 0; s < r.sheets.count; s++) {
             writeFileSync(path.join(outDir, `${c.name}-${method}-sheet${s + 1}.svg`), sheetSvg(r.drawn, r.sheets, s, false).replace(/<svg([^>]*)>/, `<svg$1>${STYLE}`));
         }
