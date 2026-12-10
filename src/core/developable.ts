@@ -78,6 +78,37 @@ export function distanceTo(s: Developable, p: V3): number {
     return h * ca + rho * sa >= 0 ? Math.abs(rho * ca - h * sa) : Math.hypot(h, rho);
 }
 
+/** The unit normal of a developable at (near) p: the gradient of its distance. */
+export function normalAt(s: Developable, p: V3): V3 {
+    if (s.kind === 'plane') return s.normal;
+    const base = s.kind === 'cylinder' ? s.center : s.apex;
+    const q = sub(p, base), h = dot(q, s.axis);
+    const r: V3 = [q[0] - h * s.axis[0], q[1] - h * s.axis[1], q[2] - h * s.axis[2]];
+    const rl = Math.hypot(r[0], r[1], r[2]);
+    if (rl === 0) return s.axis;
+    const rh: V3 = [r[0] / rl, r[1] / rl, r[2] / rl];
+    if (s.kind === 'cylinder') return rh;
+    const ca = Math.cos(s.halfAngle), sa = Math.sin(s.halfAngle);
+    return [ca * rh[0] - sa * s.axis[0], ca * rh[1] - sa * s.axis[1], ca * rh[2] - sa * s.axis[2]];
+}
+
+/**
+ * Whether a patch's triangles face one way across the surface: the share
+ * of area whose normal is not within about 78° of the surface's, on the
+ * side most of the patch faces. A patch that folds back on itself (two
+ * sides of a thin wall, a spout's near and far side) fits within the gap
+ * but cannot lie flat as one piece.
+ */
+export function misfacing(s: Developable, pt: Patch): number {
+    let pos = 0, neg = 0, total = 0;
+    const d = pt.normals.map((n, i) => dot(n, normalAt(s, pt.centroids[i])));
+    d.forEach((x, i) => { total += pt.areas[i]; if (x > 0) pos += pt.areas[i]; else neg += pt.areas[i]; });
+    const sign = pos >= neg ? 1 : -1;
+    let bad = 0;
+    d.forEach((x, i) => { if (x * sign < 0.2) bad += pt.areas[i]; });
+    return total > 0 ? bad / total : 0;
+}
+
 const gapOf = (s: Developable, pts: V3[]): number => {
     let g = 0;
     for (const p of pts) { const d = distanceTo(s, p); if (!(d <= g)) g = d; }

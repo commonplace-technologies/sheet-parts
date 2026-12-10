@@ -65,6 +65,13 @@ brute force, that unfolding keeps lengths, that a box gives six exact
 rectangles, that a tube lies flat with no gap, and that both sides of every
 seam have the same length.
 
+## Sample models
+
+The *Sample* menu includes two classic test models, loaded from `src/models/` and scaled to 200 mm: the
+Utah teapot (Martin Newell, 1975) and the Stanford bunny (Stanford 3D Scanning Repository, Greg Turk and
+Marc Levoy, 1994). Both copies come from
+[alecjacobson/common-3d-test-models](https://github.com/alecjacobson/common-3d-test-models).
+
 ## Not yet
 
 Material thickness insets, joins other than glue flaps, an assembly book in

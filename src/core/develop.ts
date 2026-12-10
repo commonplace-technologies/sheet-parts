@@ -1,0 +1,266 @@
+/**
+ * Develop a chart (`charts.ts`) onto the page exactly: each vertex is
+ * projected onto the chart's plane, cylinder or cone and that surface is
+ * rolled flat, so every length on the surface is the length on the page.
+ *
+ * A chart that wraps around its axis is cut open along the edges where the
+ * unrolling disagrees (its seams: the part glues to itself there). A chart
+ * whose flat piece overlaps itself, or flips a triangle, is split in two
+ * across its longest extent, and each half is developed again on the same
+ * surface, until every piece lies flat without overlap.
+ */
+import type { Developable } from './developable';
+import { vtx, type MeshTopology } from './mesh';
+import { cross, dot, sub, unit, type V2, type V3 } from './vec';
+
+export interface FlatPiece {
+    /** The chart's triangles in this piece. */
+    tris: number[];
+    /** Flat corners, three per triangle of `tris`, in order. */
+    corners: V2[];
+    /** Edges inside the piece cut open because it wraps (vertex pairs). */
+    seams: [number, number][];
+    /** Per triangle side (3 per triangle): whether it is on the cut edge. */
+    outline: boolean[];
+}
+
+/** A unit vector perpendicular to `a`. */
+function perp(a: V3): V3 {
+    const t: V3 = Math.abs(a[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    return unit(cross(a, t));
+}
+
+/**
+ * The surface's development: `at(p)` gives [angle, distance] coordinates of
+ * p projected onto the surface, `flat` turns them into page coordinates,
+ * and `period` is the angle around the axis (0 for a plane).
+ */
+function developer(s: Developable): { at: (p: V3) => V2; flat: (q: V2) => V2; period: number } {
+    if (s.kind === 'plane') {
+        const u = perp(s.normal), v = cross(s.normal, u);
+        return { at: (p) => [dot(p, u), dot(p, v)], flat: (q) => q, period: 0 };
+    }
+    const e1 = perp(s.axis), e2 = cross(s.axis, e1);
+    if (s.kind === 'cylinder') {
+        const r = s.radius;
+        return {
+            at: (p) => { const q = sub(p, s.center); return [Math.atan2(dot(q, e2), dot(q, e1)), dot(q, s.axis)]; },
+            flat: ([t, h]) => [r * t, h],
+            period: 2 * Math.PI,
+        };
+    }
+    const sa = Math.sin(s.halfAngle), ca = Math.cos(s.halfAngle);
+    return {
+        at: (p) => {
+            const q = sub(p, s.apex), h = dot(q, s.axis);
+            const x = dot(q, e1), y = dot(q, e2);
+            // Distance from the apex along the generator through p's foot on the cone.
+            return [Math.atan2(y, x), Math.max(0, h * ca + Math.hypot(x, y) * sa)];
+        },
+        flat: ([t, d]) => [d * Math.cos(t * sa), d * Math.sin(t * sa)],
+        period: 2 * Math.PI,
+    };
+}
+
+const wrapNear = (t: number, ref: number, period: number): number => {
+    if (!period) return t;
+    while (t - ref > period / 2) t -= period;
+    while (ref - t > period / 2) t += period;
+    return t;
+};
+
+/** Unroll `tris` (one connected set) on `s`: corners per triangle, and the edges where the unrolling disagrees. */
+function unroll(top: MeshTopology, tris: number[], s: Developable): { corners: V2[]; seams: [number, number][]; outline: boolean[] } {
+    const m = top.mesh, dev = developer(s);
+    const index = new Map<number, number>();
+    tris.forEach((t, i) => index.set(t, i));
+    const coord: (V2 | undefined)[] = new Array(3 * tris.length);
+    const raw = (v: number): V2 => dev.at(vtx(m, v));
+    const seen = new Uint8Array(tris.length);
+    for (let start = 0; start < tris.length; start++) {
+        if (seen[start]) continue;
+        seen[start] = 1;
+        const t0 = tris[start];
+        const a = raw(m.tri[3 * t0]);
+        coord[3 * start] = a;
+        for (let k = 1; k < 3; k++) { const q = raw(m.tri[3 * t0 + k]); coord[3 * start + k] = [wrapNear(q[0], a[0], dev.period), q[1]]; }
+        const queue = [start];
+        for (let qi = 0; qi < queue.length; qi++) {
+            const i = queue[qi], t = tris[i];
+            for (let k = 0; k < 3; k++) {
+                const tw = top.twin[3 * t + k];
+                if (tw < 0) continue;
+                const u = Math.floor(tw / 3), j = index.get(u);
+                if (j === undefined || seen[j]) continue;
+                seen[j] = 1; queue.push(j);
+                // Shared corners carry over; the third is wrapped near them.
+                const known = new Map<number, V2>();
+                for (let c = 0; c < 3; c++) known.set(m.tri[3 * t + c], coord[3 * i + c]!);
+                let ref = 0, n = 0;
+                for (let c = 0; c < 3; c++) {
+                    const kv = known.get(m.tri[3 * u + c]);
+                    if (kv) { coord[3 * j + c] = kv; ref += kv[0]; n++; }
+                }
+                for (let c = 0; c < 3; c++) {
+                    if (coord[3 * j + c]) continue;
+                    const q = raw(m.tri[3 * u + c]);
+                    coord[3 * j + c] = [wrapNear(q[0], ref / (n || 1), dev.period), q[1]];
+                }
+            }
+        }
+    }
+    // Seams: chart edges whose two triangles disagree on a shared corner. The
+    // outline is every side with no neighbor in the chart, and both sides of a seam.
+    const seams: [number, number][] = [];
+    const outline: boolean[] = new Array(3 * tris.length).fill(false);
+    tris.forEach((t, i) => {
+        for (let k = 0; k < 3; k++) {
+            const tw = top.twin[3 * t + k];
+            const j = tw < 0 ? undefined : index.get(Math.floor(tw / 3));
+            if (j === undefined) { outline[3 * i + k] = true; continue; }
+            const v = m.tri[3 * t + k], w = m.tri[3 * t + (k + 1) % 3];
+            let split = false;
+            for (let c = 0; c < 3; c++) {
+                const x = m.tri[3 * tris[j] + c];
+                if (x !== v && x !== w) continue;
+                const p = coord[3 * i + (x === v ? k : (k + 1) % 3)]!, q = coord[3 * j + c]!;
+                if (Math.abs(p[0] - q[0]) > 1e-9) split = true;
+            }
+            if (split) { outline[3 * i + k] = true; if (tris[j] > t) seams.push([v, w]); }
+        }
+    });
+    return { corners: coord.map((q) => dev.flat(q!)), seams, outline };
+}
+
+/**
+ * Whether a flat piece's outline crosses itself. `outline` marks the
+ * triangle sides that are on the piece's cut edge (all sides when absent).
+ * Interior triangles may fold over by up to the gap where the surface
+ * departs from the mesh; only the cut edge decides whether the piece can
+ * be cut from one sheet.
+ */
+export function overlaps(corners: V2[], outline?: boolean[]): boolean {
+    const n = corners.length / 3;
+    if (!n) return false;
+    const area = (i: number): number => {
+        const [a, b, c] = [corners[3 * i], corners[3 * i + 1], corners[3 * i + 2]];
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    };
+    let total = 0;
+    for (let i = 0; i < n; i++) total += area(i);
+    // With no outline given, a flipped triangle is an overlap on its own. With
+    // one, slivers that flip where a scan's noise departs from the surface are
+    // allowed, but not a fold: more than 1% of the area turned over.
+    let flipped = 0, abs = 0;
+    for (let i = 0; i < n; i++) {
+        const a = area(i) * Math.sign(total);
+        abs += Math.abs(a);
+        if (a < 0) flipped -= a;
+        if (!outline && a < -1e-9 * Math.abs(total)) return true;
+    }
+    if (flipped > 0.01 * abs) return true;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, edge = 0;
+    for (let i = 0; i < n; i++) {
+        for (let c = 0; c < 3; c++) {
+            const p = corners[3 * i + c], q = corners[3 * i + (c + 1) % 3];
+            minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]);
+            edge += Math.hypot(q[0] - p[0], q[1] - p[1]);
+        }
+    }
+    // Triangles that share no corner position must not cross: test edges on a grid.
+    const cell = Math.max(edge / (3 * n), 1e-12) * 2;
+    const grid = new Map<string, number[]>();
+    for (let i = 0; i < n; i++) {
+        const xs = [0, 1, 2].map((c) => corners[3 * i + c][0]), ys = [0, 1, 2].map((c) => corners[3 * i + c][1]);
+        const x0 = Math.floor((Math.min(...xs) - minX) / cell), x1 = Math.floor((Math.max(...xs) - minX) / cell);
+        const y0 = Math.floor((Math.min(...ys) - minY) / cell), y1 = Math.floor((Math.max(...ys) - minY) / cell);
+        for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+            const k = `${x},${y}`, g = grid.get(k);
+            if (g) g.push(i); else grid.set(k, [i]);
+        }
+    }
+    const eps = 1e-7 * Math.max(maxX - minX, maxY - minY);
+    const same = (p: V2, q: V2): boolean => Math.abs(p[0] - q[0]) <= eps && Math.abs(p[1] - q[1]) <= eps;
+    const orient = (a: V2, b: V2, c: V2): number => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    const crosses = (p: V2, q: V2, r: V2, s: V2): boolean => {
+        if (same(p, r) || same(p, s) || same(q, r) || same(q, s)) return false;
+        const e = eps * eps;
+        const d1 = orient(r, s, p), d2 = orient(r, s, q), d3 = orient(p, q, r), d4 = orient(p, q, s);
+        return ((d1 > e && d2 < -e) || (d1 < -e && d2 > e)) && ((d3 > e && d4 < -e) || (d3 < -e && d4 > e));
+    };
+    const tested = new Set<number>();
+    for (const list of grid.values()) {
+        for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) {
+            const i = Math.min(list[x], list[y]), j = Math.max(list[x], list[y]);
+            const pair = i * n + j;
+            if (tested.has(pair)) continue;
+            tested.add(pair);
+            for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) {
+                if (outline && !(outline[3 * i + a] && outline[3 * j + b])) continue;
+                if (crosses(corners[3 * i + a], corners[3 * i + (a + 1) % 3], corners[3 * j + b], corners[3 * j + (b + 1) % 3])) return true;
+            }
+        }
+    }
+    return false;
+}
+
+/** Connected sets of `tris` (across shared edges). */
+function components(top: MeshTopology, tris: number[]): number[][] {
+    const inSet = new Set(tris), seen = new Set<number>(), out: number[][] = [];
+    for (const s of tris) {
+        if (seen.has(s)) continue;
+        const comp = [s]; seen.add(s);
+        for (let qi = 0; qi < comp.length; qi++) {
+            const t = comp[qi];
+            for (let k = 0; k < 3; k++) {
+                const tw = top.twin[3 * t + k];
+                if (tw < 0) continue;
+                const u = Math.floor(tw / 3);
+                if (inSet.has(u) && !seen.has(u)) { seen.add(u); comp.push(u); }
+            }
+        }
+        out.push(comp);
+    }
+    return out;
+}
+
+/** Split `tris` in two across their longest extent (by triangle centroids), as connected pieces. */
+function bisect(top: MeshTopology, tris: number[]): number[][] {
+    const m = top.mesh;
+    const cs = tris.map((t): V3 => {
+        const a = vtx(m, m.tri[3 * t]), b = vtx(m, m.tri[3 * t + 1]), c = vtx(m, m.tri[3 * t + 2]);
+        return [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3];
+    });
+    let best = 0, axis = 0;
+    for (let k = 0; k < 3; k++) {
+        const vs = cs.map((c) => c[k]);
+        const span = Math.max(...vs) - Math.min(...vs);
+        if (span > best) { best = span; axis = k; }
+    }
+    const sorted = cs.map((c) => c[axis]).sort((a, b) => a - b);
+    const mid = sorted[Math.floor(sorted.length / 2)];
+    const lo = tris.filter((_, i) => cs[i][axis] < mid), hi = tris.filter((_, i) => cs[i][axis] >= mid);
+    if (!lo.length || !hi.length) return [tris.slice(0, tris.length >> 1), tris.slice(tris.length >> 1)];
+    return [...components(top, lo), ...components(top, hi)];
+}
+
+/** Whether `tris` (one connected set) lie flat on `s` as one piece, outline uncrossed. */
+export function liesFlat(top: MeshTopology, tris: number[], s: Developable): boolean {
+    const { corners, outline } = unroll(top, tris, s);
+    return !overlaps(corners, outline);
+}
+
+/** Develop one chart: its triangles on its surface, split until no piece overlaps itself. */
+export function developChart(top: MeshTopology, tris: number[], s: Developable, maxDepth = 12): FlatPiece[] {
+    const out: FlatPiece[] = [];
+    const go = (ts: number[], depth: number): void => {
+        for (const comp of components(top, ts)) {
+            const { corners, seams, outline } = unroll(top, comp, s);
+            if (comp.length > 1 && depth < maxDepth && overlaps(corners, outline)) {
+                for (const half of bisect(top, comp)) go(half, depth + 1);
+            } else out.push({ tris: comp, corners, seams, outline });
+        }
+    };
+    go(tris, 0);
+    return out;
+}
