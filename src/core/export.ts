@@ -14,6 +14,8 @@ export interface SheetPart {
     valley: [V2, V2][];
     mountain: [V2, V2][];
     label: string;
+    /** The part's color on screen, an index into the house categorical colors (`--sp-part-1`…); not exported. */
+    color?: number;
     labelAt: V2;
     labelHeight: number;
 }
@@ -67,7 +69,8 @@ export function sheetSvg(parts: SheetPart[], sheets: Sheets, sheet: number, forE
     for (const pl of sheets.placed.filter((p) => p.sheet === sheet)) {
         const part = parts[pl.part];
         const t = (p: V2): string => { const q = toSheet(p, pl); return `${f(q[0])},${f(y(q[1]))}`; };
-        parts2.push(`<g id="part-${pl.part}"><polygon points="${part.cut.map(t).join(' ')}" fill="none" stroke="${style.cut}" stroke-width="${f(pen)}"/>`);
+        const fill = !forExport && part.color !== undefined ? `var(--sp-part-${part.color + 1})` : 'none';
+        parts2.push(`<g id="part-${pl.part}"><polygon points="${part.cut.map(t).join(' ')}" fill="${fill}" stroke="${style.cut}" stroke-width="${f(pen)}"/>`);
         const line = (a: V2, b: V2, color: string, dash: string): string => `<line x1="${t(a).split(',')[0]}" y1="${t(a).split(',')[1]}" x2="${t(b).split(',')[0]}" y2="${t(b).split(',')[1]}" stroke="${color}" stroke-width="${f(pen * 0.8)}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
         for (const [a, b] of part.score) parts2.push(line(a, b, style.score, `${f(pen * 2)} ${f(pen * 2)}`));
         for (const [a, b] of part.valley) parts2.push(line(a, b, style.valley, `${f(pen * 6)} ${f(pen * 3)}`));

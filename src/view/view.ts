@@ -111,6 +111,8 @@ export class View {
     private readonly axisInk = (['--axis-x', '--axis-y', '--axis-z'] as const).map(() => new LineMaterial({ linewidth: penPx(PEN.object) }));
     private readonly axisDash = (['--axis-x', '--axis-y', '--axis-z'] as const).map(() => new LineMaterial({ linewidth: penPx(PEN.object), dashed: true }));
     private readonly front = new MeshLambertMaterial({ side: FrontSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+    /** Front faces in their drawing's own colors (`MeshDrawing.faceColors`). */
+    private readonly frontColored = new MeshLambertMaterial({ side: FrontSide, vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     private readonly back = new MeshLambertMaterial({ side: BackSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     private readonly ink = new LineMaterial({ linewidth: penPx(PEN.object) });
     private readonly softInk = new LineMaterial({ linewidth: penPx(PEN.hair) });
@@ -263,7 +265,17 @@ export class View {
             faces.setAttribute('normal', new BufferAttribute(m.normals, 3));
             faces.computeBoundingBox();
             if (faces.boundingBox) this.bounds.union(faces.boundingBox);
-            const front = new Mesh(faces, this.front);
+            if (m.faceColors) {
+                const resolved = new Map<string, Color>();
+                const rgb = new Float32Array(m.positions.length);
+                m.faceColors.forEach((name, f) => {
+                    let c = resolved.get(name);
+                    if (!c) { c = token(name).color.clone(); resolved.set(name, c); }
+                    for (let v = m.faceStarts[f]; v < m.faceStarts[f + 1]; v++) c.toArray(rgb, 3 * v);
+                });
+                faces.setAttribute('color', new BufferAttribute(rgb, 3));
+            }
+            const front = new Mesh(faces, m.faceColors ? this.frontColored : this.front);
             this.faceMeshes.push(front);
             this.model.add(front, new Mesh(faces, this.back));
             for (let i = 0; i < m.vertexPositions.length; i += 3) this.bounds.expandByPoint(new Vector3().fromArray(m.vertexPositions, i));

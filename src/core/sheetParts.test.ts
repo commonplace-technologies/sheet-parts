@@ -5,6 +5,7 @@ import { scoreTriangulation, spanPolygon } from './patch';
 import { box, egg, tube, twistedBox } from './samples';
 import { selfCrossings, unfoldPatch } from './unfold';
 import { topology, yUpToZUp } from './mesh';
+import { colorRegions } from './regions';
 import { dist, pointTriangleDistance, type V3 } from './vec';
 
 /** Every triangulation of a convex-index polygon 0..n−1 (Catalan many). */
@@ -125,5 +126,22 @@ describe('degenerate input', () => {
         expect(topology(yUp).normal[1]).toBeCloseTo(1, 12);
         const t = topology(yUpToZUp(yUp));
         expect(t.normal[2]).toBeCloseTo(1, 12);
+    });
+});
+
+describe('part colors', () => {
+    it('gives neighboring parts different colors and uses the palette', () => {
+        const r = run(egg(60), { ...DEFAULTS, targetParts: 24 });
+        const color = colorRegions(r.top, r.regions, 8);
+        let clashes = 0;
+        for (let h = 0; h < r.top.twin.length; h++) {
+            const tw = r.top.twin[h];
+            if (tw < 0) continue;
+            const a = r.regions.of[Math.floor(h / 3)], b = r.regions.of[Math.floor(tw / 3)];
+            if (a !== b && color[a] === color[b]) clashes++;
+        }
+        expect(clashes).toBe(0);
+        expect(new Set(color).size).toBe(8);
+        expect(Array.from(r.regionColor)).toEqual(Array.from(color));
     });
 });

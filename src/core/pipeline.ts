@@ -8,10 +8,13 @@ import { packSheets, type Sheets } from './layout';
 import { bounds, topology, type MeshTopology, type TriMesh } from './mesh';
 import { buildOutlines, type Outlines, type RegionOutline } from './outline';
 import { spanPolygon, MAX_POINTS, type Patch } from './patch';
-import { mergeSmall, refineRegions, sharpRegions, splitRegion, type Regions } from './regions';
+import { colorRegions, mergeSmall, refineRegions, sharpRegions, splitRegion, type Regions } from './regions';
 import { selfCrossings, signedArea, unfoldPatch, type Fold } from './unfold';
 import type { SheetPart } from './export';
 import { len, pointTriangleDistance, type V2, type V3 } from './vec';
+
+/** How many categorical colors the house style has (`--cat-1` to `--cat-8`). */
+export const CATEGORICAL_COLORS = 8;
 
 export interface Params {
     /** Millimeters per model unit. */
@@ -64,6 +67,8 @@ export interface PartResult {
 export interface Result {
     top: MeshTopology;
     regions: Regions;
+    /** Each region's color, an index into the house categorical colors (`CATEGORICAL_COLORS`). */
+    regionColor: Int32Array;
     outlines: Outlines;
     parts: PartResult[];
     sheets: Sheets;
@@ -129,6 +134,7 @@ export function run(input: TriMesh, p: Params): Result {
         const problem = crossings > 0 ? 'This part overlaps itself when flat. Split it into more parts.' : undefined;
         return { ...base, patch, flat, folds, crossings, deviation, cut, size: [x1 - x0, y1 - y0], problem, splittable: crossings > 0 };
     }); }
+    const regionColor = colorRegions(top, regions, CATEGORICAL_COLORS);
     const drawnPart: number[] = [];
     const drawn: SheetPart[] = [];
     parts.forEach((part, i) => {
@@ -138,10 +144,10 @@ export function run(input: TriMesh, p: Params): Result {
         const small = Math.min(part.size[0], part.size[1]);
         drawn.push({
             cut: part.cut.cut, score: part.cut.score, valley: lines(1), mountain: lines(-1),
-            label: String(i + 1), labelAt: centroid(part.flat), labelHeight: Math.max(3, Math.min(14, small * 0.12)),
+            label: String(i + 1), color: regionColor[part.region], labelAt: centroid(part.flat), labelHeight: Math.max(3, Math.min(14, small * 0.12)),
         });
         drawnPart.push(i);
     });
     const sheets = packSheets(drawn.map((d) => d.cut), p.sheetW, p.sheetH, p.margin, p.gap);
-    return { top, regions, outlines, parts, sheets, drawn, drawnPart, diagonal: diag, timeMs: performance.now() - t0 };
+    return { top, regions, regionColor, outlines, parts, sheets, drawn, drawnPart, diagonal: diag, timeMs: performance.now() - t0 };
 }

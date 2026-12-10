@@ -7,7 +7,7 @@
  */
 import './sheet-parts.css';
 import { View, type ViewName } from './view/view';
-import { modelDrawing, partsDrawing } from './draw';
+import { modelDrawing, partColor, partsDrawing } from './draw';
 import { sheetSvg, toDxf } from './core/export';
 import { bounds, yUpToZUp, type TriMesh } from './core/mesh';
 import { readMeshFile } from './core/obj';
@@ -108,9 +108,16 @@ function renderTable(r: Result): void {
         if (q.problem) tr.dataset.problem = 'true';
         const placed = r.sheets.placed.find((pl) => r.drawnPart[pl.part] === i);
         const note = q.problem ?? (placed?.oversize ? 'Larger than the sheet.' : '');
-        for (const [text, num] of [[String(i + 1), false], [q.flat ? `${mm(q.size[0])} × ${mm(q.size[1])}` : '–', true], [q.flat ? mm(q.deviation) : '–', true], [note, false]] as const) {
+        const row = [[String(i + 1), false], [q.flat ? `${mm(q.size[0])} × ${mm(q.size[1])}` : '–', true], [q.flat ? mm(q.deviation) : '–', true], [note, false]] as const;
+        for (const [k, [text, num]] of row.entries()) {
             const td = document.createElement('td');
             td.textContent = text;
+            if (k === 0) {
+                const sw = document.createElement('span');
+                sw.className = 'swatch';
+                sw.style.background = `var(${partColor(r.regionColor[q.region])})`;
+                td.prepend(sw);
+            }
             if (num) td.className = 'house-num';
             tr.append(td);
         }
