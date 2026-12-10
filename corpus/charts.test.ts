@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { developableCharts } from '../src/core/charts';
+import { developChart } from '../src/core/develop';
 import { topology } from '../src/core/mesh';
 import { mergeSmall, sharpRegions } from '../src/core/regions';
 import { DEFAULTS } from '../src/core/pipeline';
@@ -20,7 +21,7 @@ const baseFile = path.join(outDir, 'baseline.json');
 const baseline: Record<string, number | null> = {};
 if (existsSync(baseFile)) for (const l of JSON.parse(readFileSync(baseFile, 'utf8')).lines) baseline[l.model] = l.hit ? l.hit.parts : null;
 
-interface Row { model: string; triangles: number; charts: number; kinds: string; maxGap: number; small: number; ms: number }
+interface Row { model: string; triangles: number; charts: number; pieces?: number; seamed?: number; devMs?: number; kinds: string; maxGap: number; small: number; ms: number }
 const rows: Row[] = [];
 
 describe.each(CASES)('$name', (c) => {
@@ -36,8 +37,17 @@ describe.each(CASES)('$name', (c) => {
         let total = 0;
         const area = new Float64Array(charts.count);
         for (let t = 0; t < top.nT; t++) { area[charts.of[t]] += top.area[t]; total += top.area[t]; }
+        // Phase 3: lay each chart flat on its surface, split where it would overlap.
+        const t1 = performance.now();
+        const by: number[][] = Array.from({ length: charts.count }, () => []);
+        for (let t = 0; t < top.nT; t++) by[charts.of[t]].push(t);
+        let pieces = 0, seamed = 0;
+        for (let k = 0; k < charts.count; k++) {
+            for (const p of developChart(top, by[k], charts.fits[k].surface)) { pieces++; if (p.seams.length) seamed++; }
+        }
+        const devMs = Math.round(performance.now() - t1);
         rows.push({
-            model: c.name, triangles: top.nT, charts: charts.count,
+            model: c.name, triangles: top.nT, charts: charts.count, pieces, seamed, devMs,
             kinds: Object.entries(kinds).map(([k, n]) => `${n} ${k}`).join(', '),
             maxGap: Math.max(0, ...charts.fits.map((f) => f.gap)), small: [...area].filter((a) => a < 0.002 * total).length, ms,
         });
@@ -52,9 +62,10 @@ afterAll(() => {
     writeFileSync(file, JSON.stringify({ gapMm: GAP, rows: merged }, null, 1));
     const md = [
         `# Developable charts at ${GAP} mm`, '', 'Charts each within the gap of one plane, cylinder or cone, against the fewest parts today\'s pipeline needs for the same gap (baseline).', '',
-        '| Model | Tris | Baseline parts | Charts | Ratio | Kinds | Largest gap | Charts under 0.2% area | ms |',
-        '|---|--:|--:|--:|--:|---|--:|--:|--:|',
-        ...merged.map((r) => { const b = baseline[r.model]; return `| ${r.model} | ${r.triangles} | ${b ?? '–'} | ${r.charts} | ${b ? (b / r.charts).toFixed(2) + '×' : ''} | ${r.kinds} | ${r.maxGap.toFixed(2)} | ${r.small} | ${r.ms} |`; }),
+        'Pieces: the charts laid flat on their surfaces, each split until it does not overlap itself (phase 3). Seamed: pieces that wrap and glue to themselves.', '',
+        '| Model | Tris | Baseline parts | Charts | Pieces | Ratio (pieces) | Seamed | Kinds | Largest gap | Charts under 0.2% area | ms |',
+        '|---|--:|--:|--:|--:|--:|--:|---|--:|--:|--:|',
+        ...merged.map((r) => { const b = baseline[r.model]; const n = r.pieces ?? r.charts; return `| ${r.model} | ${r.triangles} | ${b ?? '–'} | ${r.charts} | ${r.pieces ?? '–'} | ${b ? (b / n).toFixed(2) + '×' : ''} | ${r.seamed ?? '–'} | ${r.kinds} | ${r.maxGap.toFixed(2)} | ${r.small} | ${r.ms + (r.devMs ?? 0)} |`; }),
     ];
     writeFileSync(path.join(outDir, 'charts.md'), md.join('\n') + '\n');
 });
