@@ -357,12 +357,13 @@ function solveN(A: number[][], b: number[]): number[] | null {
 /**
  * The best of plane, cylinder and cone for a patch: the one with the
  * smallest gap. With `target`, a best gap over the target but within
- * three times it gets a Gauss–Newton refinement of its nearest cone.
+ * three times it gets a Gauss–Newton refinement of its nearest cone, and
+ * one within twice it the minimax fit (unless `refine` is false).
  */
 /** Whether fits try the minimax refinement (a switch for comparing). */
 export const MINIMAX = { on: true };
 
-export function fitDevelopable(pt: Patch, target?: number): Fit {
+export function fitDevelopable(pt: Patch, target?: number, refine = true): Fit {
     let best: Fit = { surface: fitPlane(pt), gap: 0 };
     best.gap = gapOf(best.surface, pt.points);
     let bestCone: Fit | null = null;
@@ -378,7 +379,7 @@ export function fitDevelopable(pt: Patch, target?: number): Fit {
         if (g < best.gap) best = { surface: s, gap: g };
     }
     // Still over, but not by much: the minimax fit of the best one.
-    if (MINIMAX.on && target !== undefined && best.gap > target && best.gap < 2 * target) {
+    if (refine && MINIMAX.on && target !== undefined && best.gap > target && best.gap < 2 * target) {
         const s = minimax(pt, best.surface);
         const g = gapOf(s, pt.points);
         if (g < best.gap) best = { surface: s, gap: g };
