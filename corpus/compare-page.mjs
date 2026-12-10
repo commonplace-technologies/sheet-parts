@@ -23,7 +23,7 @@ const rows = names.map((m) => {
     const fair = a.largestGap <= GAP + 1e-9;
     // Fitted pieces before they were folded into nets, from an earlier run if kept (corpus/out/compare/<model>-pieces.json).
     const pf = path.join(src, `${m}-pieces.json`);
-    const pc = existsSync(pf) ? JSON.parse(readFileSync(pf, 'utf8')).parts : null;
+    const pc = b.pieces ?? (existsSync(pf) ? JSON.parse(readFileSync(pf, 'utf8')).parts : null);
     return { m, a, b, pc, fair, ratio: a.parts / b.parts, sa: sheets('lamina'), sb: sheets('fitted') };
 });
 const fair = rows.filter((r) => r.fair);

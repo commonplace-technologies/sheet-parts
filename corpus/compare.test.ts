@@ -51,7 +51,7 @@ describe.each(CASES)('$name', (c) => {
         const gaps = flat.map((q) => q.deviation).sort((a, b2) => a - b2);
         const stats = {
             model: c.name, method, triangles: r.top.nT, asked: method === 'lamina' ? asked : null,
-            parts: r.drawn.length, slivers: r.parts.filter((q) => q.problem && TINY.test(q.problem)).length,
+            parts: r.drawn.length, pieces: r.parts.reduce((n, q) => n + (q.pieces ?? 1), 0), slivers: r.parts.filter((q) => q.problem && TINY.test(q.problem)).length,
             failed: r.parts.filter((q) => q.problem && !TINY.test(q.problem)).length,
             problems: [...new Set(r.parts.filter((q) => q.problem && !TINY.test(q.problem)).map((q) => q.problem))],
             largestGap: gaps.at(-1) ?? 0, medianGap: gaps[gaps.length >> 1] ?? 0,

@@ -9,12 +9,13 @@
 import { developableCharts } from './charts';
 import { developChart, type FlatPiece } from './develop';
 import { foldedNets, type FoldLine } from './nets';
-import type { Developable } from './developable';
+import { projectTo, type Developable } from './developable';
+export { projectTo };
 import { centroid, cutPath } from './joins';
 import { vtx, type MeshTopology } from './mesh';
 import type { OutlinePoint, Outlines, RegionOutline, Seam } from './outline';
 import type { Regions } from './regions';
-import { cross, dot, sub, unit, type V2, type V3 } from './vec';
+import type { V2, V3 } from './vec';
 
 export interface FittedPart {
     region: number;
@@ -37,23 +38,6 @@ export interface Fitted {
     regions: Regions;
     outlines: Outlines;
     parts: FittedPart[];
-}
-
-/** p projected onto the surface (its nearest point, for points near it). */
-export function projectTo(s: Developable, p: V3): V3 {
-    if (s.kind === 'plane') { const e = dot(p, s.normal) - s.d; return [p[0] - e * s.normal[0], p[1] - e * s.normal[1], p[2] - e * s.normal[2]]; }
-    const base = s.kind === 'cylinder' ? s.center : s.apex;
-    const q = sub(p, base), h = dot(q, s.axis);
-    const r: V3 = [q[0] - h * s.axis[0], q[1] - h * s.axis[1], q[2] - h * s.axis[2]];
-    const rl = Math.hypot(r[0], r[1], r[2]);
-    const t: V3 = Math.abs(s.axis[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
-    const rh: V3 = rl > 1e-12 ? [r[0] / rl, r[1] / rl, r[2] / rl] : unit(cross(s.axis, t));
-    if (s.kind === 'cylinder') return [base[0] + h * s.axis[0] + s.radius * rh[0], base[1] + h * s.axis[1] + s.radius * rh[1], base[2] + h * s.axis[2] + s.radius * rh[2]];
-    // The generator through p's angle, and p's foot on it.
-    const sa = Math.sin(s.halfAngle), ca = Math.cos(s.halfAngle);
-    const g: V3 = [ca * s.axis[0] + sa * rh[0], ca * s.axis[1] + sa * rh[1], ca * s.axis[2] + sa * rh[2]];
-    const d = Math.max(0, dot(q, g));
-    return [base[0] + d * g[0], base[1] + d * g[1], base[2] + d * g[2]];
 }
 
 const area2 = (l: V2[]): number => { let a = 0; for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; };

@@ -9,7 +9,7 @@
  * across its longest extent, and each half is developed again on the same
  * surface, until every piece lies flat without overlap.
  */
-import type { Developable } from './developable';
+import { projectTo, type Developable } from './developable';
 import { vtx, type MeshTopology } from './mesh';
 import { cross, dot, sub, unit, type V2, type V3 } from './vec';
 
@@ -244,10 +244,29 @@ function bisect(top: MeshTopology, tris: number[]): number[][] {
     return [...components(top, lo), ...components(top, hi)];
 }
 
-/** Whether `tris` (one connected set) lie flat on `s` as one piece, outline uncrossed. */
+/**
+ * Whether some triangle came out stretched: a flat side more than a quarter
+ * longer or shorter than the same side between the corners' places on the
+ * surface. Where the surface's axis runs through a triangle (near a cone's
+ * apex, or a thin cylinder), its corners' angles about the axis jump and no
+ * single turn lays it flat.
+ */
+export function stretched(top: MeshTopology, tris: number[], corners: V2[], s: Developable): boolean {
+    const m = top.mesh, at = new Map<number, V3>();
+    const on = (v: number): V3 => { let q = at.get(v); if (!q) at.set(v, (q = projectTo(s, vtx(m, v)))); return q; };
+    for (let i = 0; i < tris.length; i++) for (let k = 0; k < 3; k++) {
+        const a = on(m.tri[3 * tris[i] + k]), b = on(m.tri[3 * tris[i] + (k + 1) % 3]);
+        const fa = corners[3 * i + k], fb = corners[3 * i + (k + 1) % 3];
+        const d3 = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), d2 = Math.hypot(fb[0] - fa[0], fb[1] - fa[1]);
+        if (Math.abs(d2 - d3) > 0.25 * d3 + 1e-9) return true;
+    }
+    return false;
+}
+
+/** Whether `tris` (one connected set) lie flat on `s` as one piece, outline uncrossed and nothing stretched. */
 export function liesFlat(top: MeshTopology, tris: number[], s: Developable): boolean {
     const { corners, outline } = unroll(top, tris, s);
-    return !overlaps(corners, outline);
+    return !overlaps(corners, outline) && !stretched(top, tris, corners, s);
 }
 
 /** Develop one chart: its triangles on its surface, split until no piece overlaps itself. */
@@ -256,7 +275,7 @@ export function developChart(top: MeshTopology, tris: number[], s: Developable, 
     const go = (ts: number[], depth: number): void => {
         for (const comp of components(top, ts)) {
             const { corners, seams, outline } = unroll(top, comp, s);
-            if (comp.length > 1 && depth < maxDepth && overlaps(corners, outline)) {
+            if (comp.length > 1 && depth < maxDepth && (overlaps(corners, outline) || stretched(top, comp, corners, s))) {
                 for (const half of bisect(top, comp)) go(half, depth + 1);
             } else out.push({ tris: comp, corners, seams, outline });
         }

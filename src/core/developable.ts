@@ -63,6 +63,23 @@ function solve3(m: M3, b: V3): V3 | null {
     ];
 }
 
+/** p projected onto the surface (its nearest point, for points near it). */
+export function projectTo(s: Developable, p: V3): V3 {
+    if (s.kind === 'plane') { const e = dot(p, s.normal) - s.d; return [p[0] - e * s.normal[0], p[1] - e * s.normal[1], p[2] - e * s.normal[2]]; }
+    const base = s.kind === 'cylinder' ? s.center : s.apex;
+    const q = sub(p, base), h = dot(q, s.axis);
+    const r: V3 = [q[0] - h * s.axis[0], q[1] - h * s.axis[1], q[2] - h * s.axis[2]];
+    const rl = Math.hypot(r[0], r[1], r[2]);
+    const t: V3 = Math.abs(s.axis[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const rh: V3 = rl > 1e-12 ? [r[0] / rl, r[1] / rl, r[2] / rl] : unit(cross(s.axis, t));
+    if (s.kind === 'cylinder') return [base[0] + h * s.axis[0] + s.radius * rh[0], base[1] + h * s.axis[1] + s.radius * rh[1], base[2] + h * s.axis[2] + s.radius * rh[2]];
+    // The generator through p's angle, and p's foot on it.
+    const sa = Math.sin(s.halfAngle), ca = Math.cos(s.halfAngle);
+    const g: V3 = [ca * s.axis[0] + sa * rh[0], ca * s.axis[1] + sa * rh[1], ca * s.axis[2] + sa * rh[2]];
+    const d = Math.max(0, dot(q, g));
+    return [base[0] + d * g[0], base[1] + d * g[1], base[2] + d * g[2]];
+}
+
 /** Distance from p to a developable. */
 export function distanceTo(s: Developable, p: V3): number {
     if (s.kind === 'plane') return Math.abs(dot(s.normal, p) - s.d);
@@ -231,6 +248,100 @@ function refineCone(pt: Patch, start: Developable & { kind: 'cone' }, steps = 8)
     return toCone(x);
 }
 
+/**
+ * Levenberg–Marquardt on weighted residuals, `steps` steps from `x`.
+ * `res(x)` gives one residual per point; `w` weighs each one's square.
+ */
+function lm(x0: number[], res: (x: number[]) => number[], eps: number[], w: number[], steps: number): number[] {
+    let x = x0, r = res(x);
+    const cost = (rr: number[]): number => rr.reduce((s, v, i) => s + w[i] * v * v, 0);
+    let c = cost(r), lambda = 1e-3;
+    const n = x.length;
+    for (let it = 0; it < steps; it++) {
+        const J = eps.map((e, k) => { const y = [...x]; y[k] += e; return res(y).map((v, i) => (v - r[i]) / e); });
+        const A = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => J[i].reduce((s, v, m) => s + w[m] * v * J[j][m], 0)));
+        const g = Array.from({ length: n }, (_, i) => J[i].reduce((s, v, m) => s + w[m] * v * r[m], 0));
+        let improved = false;
+        for (let tries = 0; tries < 6 && !improved; tries++) {
+            const B = A.map((row, i) => row.map((v, j) => v + (i === j ? lambda * (A[i][i] + 1e-12) : 0)));
+            const d = solveN(B, g.map((v) => -v));
+            if (!d) { lambda *= 10; continue; }
+            const y = x.map((v, i) => v + d[i]);
+            const ry = res(y), cy = cost(ry);
+            if (cy < c) { x = y; r = ry; c = cy; lambda /= 3; improved = true; } else lambda *= 10;
+        }
+        if (!improved) break;
+    }
+    return x;
+}
+
+/**
+ * The surface of the same kind as `s` that comes closest to the points at
+ * their farthest (minimax, not least squares), by Lawson's reweighting:
+ * each round weighs every point by how far it still is, so the fit leans
+ * toward the worst. The gap is a largest distance, so this is the fit it
+ * asks for; it lets two charts merge that least squares just misses.
+ */
+function minimax(pt: Patch, s: Developable, rounds = 6): Developable {
+    const pts = pt.points.length > 400 ? Array.from({ length: 400 }, (_, i) => pt.points[Math.floor((i * pt.points.length) / 400)]) : pt.points;
+    const scale = Math.max(1e-9, ...pts.map((p) => Math.hypot(...sub(p, pts[0]))));
+    const dir = (th: number, ph: number): V3 => [Math.sin(th) * Math.cos(ph), Math.sin(th) * Math.sin(ph), Math.cos(th)];
+    const angles = (a: V3): [number, number] => [Math.acos(Math.max(-1, Math.min(1, a[2]))), Math.atan2(a[1], a[0])];
+    let x: number[], toS: (x: number[]) => Developable, res: (x: number[]) => number[], eps: number[];
+    if (s.kind === 'plane') {
+        x = [...angles(s.normal), s.d];
+        toS = (y) => ({ kind: 'plane', normal: dir(y[0], y[1]), d: y[2] });
+        res = (y) => { const n = dir(y[0], y[1]); return pts.map((p) => dot(p, n) - y[2]); };
+        eps = [1e-7, 1e-7, 1e-6 * scale];
+    } else if (s.kind === 'cylinder') {
+        x = [...s.center, ...angles(s.axis), s.radius];
+        toS = (y) => ({ kind: 'cylinder', center: [y[0], y[1], y[2]], axis: dir(y[3], y[4]), radius: y[5] });
+        res = (y) => {
+            const a = dir(y[3], y[4]);
+            return pts.map((p) => { const q: V3 = [p[0] - y[0], p[1] - y[1], p[2] - y[2]], h = dot(q, a); return Math.hypot(q[0] - h * a[0], q[1] - h * a[1], q[2] - h * a[2]) - y[5]; });
+        };
+        eps = [1e-6 * scale, 1e-6 * scale, 1e-6 * scale, 1e-7, 1e-7, 1e-6 * scale];
+    } else {
+        x = [...s.apex, ...angles(s.axis), s.halfAngle];
+        toS = (y) => ({ kind: 'cone', apex: [y[0], y[1], y[2]], axis: dir(y[3], y[4]), halfAngle: y[5] });
+        res = (y) => {
+            const a = dir(y[3], y[4]), ca = Math.cos(y[5]), sa = Math.sin(y[5]);
+            return pts.map((p) => { const q: V3 = [p[0] - y[0], p[1] - y[1], p[2] - y[2]], h = dot(q, a); return Math.hypot(q[0] - h * a[0], q[1] - h * a[1], q[2] - h * a[2]) * ca - h * sa; });
+        };
+        eps = [1e-6 * scale, 1e-6 * scale, 1e-6 * scale, 1e-7, 1e-7, 1e-7];
+    }
+    let w = pts.map(() => 1 / pts.length);
+    let best = s, bestGap = gapOf(s, pts);
+    for (let round = 0; round < rounds; round++) {
+        x = lm(x, res, eps, w, 6);
+        const cand = toS(x), g = gapOf(cand, pts);
+        if (g < bestGap && !aroundApex(cand, pt.points)) { best = cand; bestGap = g; }
+        const r = res(x).map(Math.abs);
+        const sum = w.reduce((t, v, i) => t + v * r[i], 0);
+        if (!(sum > 0)) break;
+        w = w.map((v, i) => (v * r[i]) / sum + 1e-12);
+    }
+    return best;
+}
+
+/**
+ * Whether a cone's apex sits among the points: some point is nearer the
+ * apex than three tenths of the farthest, or past it. Developing a piece around
+ * its apex stretches it, so a fit may not move the apex there.
+ */
+function aroundApex(s: Developable, pts: V3[]): boolean {
+    if (s.kind !== 'cone') return false;
+    const ca = Math.cos(s.halfAngle), sa = Math.sin(s.halfAngle);
+    let near = Infinity, far = 0;
+    for (const p of pts) {
+        const q = sub(p, s.apex), h = dot(q, s.axis), d = Math.hypot(q[0], q[1], q[2]);
+        const rho = Math.hypot(q[0] - h * s.axis[0], q[1] - h * s.axis[1], q[2] - h * s.axis[2]);
+        if (h * ca + rho * sa < 0) return true;
+        near = Math.min(near, d); far = Math.max(far, d);
+    }
+    return near < 0.3 * far;
+}
+
 function solveN(A: number[][], b: number[]): number[] | null {
     const n = b.length, M = A.map((row, i) => [...row, b[i]]);
     for (let c = 0; c < n; c++) {
@@ -248,6 +359,9 @@ function solveN(A: number[][], b: number[]): number[] | null {
  * smallest gap. With `target`, a best gap over the target but within
  * three times it gets a Gauss–Newton refinement of its nearest cone.
  */
+/** Whether fits try the minimax refinement (a switch for comparing). */
+export const MINIMAX = { on: true };
+
 export function fitDevelopable(pt: Patch, target?: number): Fit {
     let best: Fit = { surface: fitPlane(pt), gap: 0 };
     best.gap = gapOf(best.surface, pt.points);
@@ -260,6 +374,12 @@ export function fitDevelopable(pt: Patch, target?: number): Fit {
     }
     if (target !== undefined && best.gap > target && best.gap < 3 * target && bestCone && bestCone.surface.kind === 'cone') {
         const s = refineCone(pt, bestCone.surface);
+        const g = gapOf(s, pt.points);
+        if (g < best.gap) best = { surface: s, gap: g };
+    }
+    // Still over, but not by much: the minimax fit of the best one.
+    if (MINIMAX.on && target !== undefined && best.gap > target && best.gap < 2 * target) {
+        const s = minimax(pt, best.surface);
         const g = gapOf(s, pt.points);
         if (g < best.gap) best = { surface: s, gap: g };
     }
