@@ -45,6 +45,8 @@ export interface Params {
     method: 'fitted' | 'lamina';
     /** Fitted method: the largest distance from the model to a part, model units after `unit`. */
     fitGap: number;
+    /** Fitted method: cut seams straight through the triangles they cross, where both sides stay within the gap. */
+    fitStraight: boolean;
     /** Fitted method: join neighbouring pieces into folded nets where their seam's flat images match within this, mm; 0 for one piece per part. */
     fitFold: number;
 }
@@ -52,7 +54,7 @@ export interface Params {
 export const DEFAULTS: Params = {
     unit: 1, sharpDeg: 30, targetParts: 0, flex: 0.5, detail: 0.004, maxPoints: 60,
     flapDepth: 8, minFoldDeg: 1, sheetW: 610, sheetH: 457, margin: 10, gap: 6, autoSplit: true,
-    method: 'lamina', fitGap: 4, fitFold: 0.5,
+    method: 'lamina', fitGap: 4, fitFold: 0.5, fitStraight: true,
 };
 
 export interface PartResult {
@@ -81,7 +83,10 @@ export interface PartResult {
 }
 
 export interface Result {
+    /** The mesh the regions are made of (the fitted method splits triangles where it cuts seams straight). */
     top: MeshTopology;
+    /** The model as read. */
+    model: MeshTopology;
     regions: Regions;
     /** Each region's color, an index into the house categorical colors (`CATEGORICAL_COLORS`). */
     regionColor: Int32Array;
@@ -154,7 +159,7 @@ export function run(input: TriMesh, p: Params): Result {
     return finish(regions, outlines, parts);
 
     function runFitted(): Result {
-        const f = fittedParts(top, sharp, { gap: p.fitGap, detail: p.detail * diag, flapDepth: p.flapDepth, fold: p.fitFold,
+        const f = fittedParts(top, sharp, { gap: p.fitGap, detail: p.detail * diag, flapDepth: p.flapDepth, fold: p.fitFold, straighten: p.fitStraight,
             room: [p.sheetW - 2 * p.margin - 2 * p.flapDepth, p.sheetH - 2 * p.margin - 2 * p.flapDepth] });
         const fparts: PartResult[] = f.parts.map((q) => {
             const c = fittedCut(q, f.outlines.seams, p.flapDepth);
@@ -165,11 +170,11 @@ export function run(input: TriMesh, p: Params): Result {
                 cut: { cut: c.cut, score: c.score }, size: [x1 - x0, y1 - y0], shape: q.shape, holes: q.holes, creases: q.folds, pieces: q.pieces,
             };
         });
-        return finish(f.regions, f.outlines, fparts);
+        return finish(f.regions, f.outlines, fparts, f.top);
     }
 
-    function finish(regions: Regions, outlines: Outlines, parts: PartResult[]): Result {
-    const regionColor = colorRegions(top, regions, CATEGORICAL_COLORS);
+    function finish(regions: Regions, outlines: Outlines, parts: PartResult[], tp: MeshTopology = top): Result {
+    const regionColor = colorRegions(tp, regions, CATEGORICAL_COLORS);
     const drawnPart: number[] = [];
     const drawn: SheetPart[] = [];
     parts.forEach((part, i) => {
@@ -187,6 +192,6 @@ export function run(input: TriMesh, p: Params): Result {
         drawnPart.push(i);
     });
     const sheets = packSheets(drawn.map((d) => d.cut), p.sheetW, p.sheetH, p.margin, p.gap);
-    return { top, regions, regionColor, outlines, parts, sheets, drawn, drawnPart, diagonal: diag, timeMs: performance.now() - t0 };
+    return { top: tp, model: top, regions, regionColor, outlines, parts, sheets, drawn, drawnPart, diagonal: diag, timeMs: performance.now() - t0 };
     }
 }
