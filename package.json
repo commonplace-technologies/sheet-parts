@@ -9,7 +9,9 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "corpus:fetch": "node corpus/fetch.mjs",
+    "corpus": "vitest run --config corpus/vitest.config.ts"
   },
   "dependencies": {
     "three": "^0.181.2"
