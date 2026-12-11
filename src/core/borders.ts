@@ -26,6 +26,11 @@ export interface BorderOptions {
     triRegion: Int32Array;
     /** Passes over every chart. Default 2. */
     passes?: number;
+    /**
+     * Weight of closeness against seam length. A triangle costs `fit × area × d / gap²` on a chart whose surface
+     * lies `d` from it on average, so a border settles where the two surfaces cross, where their flat images agree.
+     */
+    fit?: number;
 }
 
 /** New chart labels for `of`, borders shortened; `of` is left as it was. */
@@ -59,6 +64,19 @@ export function fitBorders(top: MeshTopology, of: Int32Array, count: number, sur
         return Math.sign(facing[c]) * (n[0] * d[0] + n[1] * d[1] + n[2] * d[2]) > 0.5;
     };
 
+    const area = Float64Array.from({ length: nT }, (_, t) => {
+        const a = P(m.tri[3 * t]), b = P(m.tri[3 * t + 1]), c = P(m.tri[3 * t + 2]);
+        const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        return Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2;
+    });
+    const weight = (opts.fit ?? 0) / (opts.gap * opts.gap);
+    const cost = (t: number, c: number): number => {
+        if (weight === 0) return 0;
+        const s = surface(c);
+        let d = 0;
+        for (let k = 0; k < 3; k++) d += distanceTo(s, P(m.tri[3 * t + k]));
+        return (weight * area[t] * d) / 3;
+    };
     const flow = new MaxFlow();
     for (let pass = 0; pass < (opts.passes ?? 2); pass++) {
         let changed = 0;
@@ -66,6 +84,26 @@ export function fitBorders(top: MeshTopology, of: Int32Array, count: number, sur
         if (changed === 0) break;
     }
 
+    // A chart left in several pieces keeps its largest; the other pieces go back to their charts of before.
+    for (const [c, ts] of groups(label, count).entries()) {
+        if (ts.length === 0) continue;
+        const comp = new Map<number, number>();
+        let best = -1, bestSize = 0;
+        const sizes: number[] = [];
+        for (const t0 of ts) {
+            if (comp.has(t0)) continue;
+            const id = sizes.length, stack = [t0];
+            comp.set(t0, id);
+            let n = 0;
+            while (stack.length) {
+                const t = stack.pop()!; n++;
+                for (let k = 0; k < 3; k++) { const u = nb(t, k); if (u >= 0 && label[u] === c && !comp.has(u)) { comp.set(u, id); stack.push(u); } }
+            }
+            sizes.push(n);
+            if (n > bestSize) { bestSize = n; best = id; }
+        }
+        if (sizes.length > 1) for (const t of ts) if (comp.get(t) !== best) label[t] = of[t];
+    }
     // A chart that no longer lies flat as one piece takes back what it had, and gives back what it took.
     const before = groups(of, count), lay = (c: number, ts: number[]): boolean => ts.length === 0 || liesFlat(top, ts, surface(c));
     const flatBefore = before.map((ts, c) => lay(c, ts));
@@ -101,6 +139,8 @@ export function fitBorders(top: MeshTopology, of: Int32Array, count: number, sur
         flow.reset(nodes.length);
         const c0 = new Float64Array(nodes.length), c1 = new Float64Array(nodes.length);
         nodes.forEach((p, i) => {
+            c0[i] += cost(p, label[p]);
+            c1[i] += cost(p, alpha);
             for (let k = 0; k < 3; k++) {
                 const q = nb(p, k);
                 if (q < 0) continue;

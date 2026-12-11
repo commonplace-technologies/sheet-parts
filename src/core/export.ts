@@ -78,7 +78,8 @@ export function sheetSvg(parts: SheetPart[], sheets: Sheets, sheet: number, forE
         const line = (a: V2, b: V2, color: string, dash: string): string => `<line x1="${t(a).split(',')[0]}" y1="${t(a).split(',')[1]}" x2="${t(b).split(',')[0]}" y2="${t(b).split(',')[1]}" stroke="${color}" stroke-width="${f(pen * 0.8)}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
         for (const [a, b] of part.score) parts2.push(line(a, b, style.score, `${f(pen * 2)} ${f(pen * 2)}`));
         for (const [a, b] of part.valley) parts2.push(line(a, b, style.valley, `${f(pen * 6)} ${f(pen * 3)}`));
-        for (const [a, b] of part.mountain) parts2.push(line(a, b, style.mountain, `${f(pen * 6)} ${f(pen * 2)} ${f(pen)} ${f(pen * 2)}`));
+        // Yoshizawa–Randlett: a mountain fold is dash-dot-dot, a valley fold dashed.
+        for (const [a, b] of part.mountain) parts2.push(line(a, b, style.mountain, `${f(pen * 6)} ${f(pen * 2)} ${f(pen)} ${f(pen * 2)} ${f(pen)} ${f(pen * 2)}`));
         const at = toSheet(part.labelAt, pl);
         parts2.push(`<text x="${f(at[0])}" y="${f(y(at[1]))}" font-size="${f(part.labelHeight)}" text-anchor="middle" dominant-baseline="middle" fill="${style.text}" font-family="Commonplace Gothic, sans-serif">${part.label}</text></g>`);
     }

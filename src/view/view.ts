@@ -5,7 +5,7 @@
  * gray field, faces as paper under the paper light (an even floor and a
  * key, no tone mapping), with their backs a step darker so a sheet's
  * orientation shows; hard edges in theme ink at the object pen, creases
- * dashed (valley) or dash-dot (mountain), soft edges at the hair pen and
+ * dashed (valley) or dash-dot-dot (mountain), hidden hard edges in fine dashes, soft edges at the hair pen and
  * hidden unless asked for; a two-tier grid, the world axes in the house
  * axis colors, and a scale bar. The camera follows the house navigation
  * law (`navigation.ts`). Hover is local (a raycast on the triangles, a
@@ -14,7 +14,7 @@
  */
 import {
     AmbientLight, BackSide, Box3, BufferAttribute, BufferGeometry, Camera, Color, DirectionalLight, DoubleSide, Float32BufferAttribute,
-    FrontSide, Group, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshLambertMaterial, NoToneMapping, OrthographicCamera,
+    FrontSide, GreaterDepth, Group, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshLambertMaterial, NoToneMapping, OrthographicCamera,
     PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -118,6 +118,12 @@ export class View {
     private readonly lift = { value: 0 };
     private readonly ink = lifted(new LineMaterial({ linewidth: penPx(PEN.object) }), this.lift);
     private readonly softInk = lifted(new LineMaterial({ linewidth: penPx(PEN.hair) }), this.lift);
+    /** Hard edges behind faces: dashed, hairline, half ink; drawn only where the depth test fails. */
+    private readonly hiddenInk = (() => {
+        const m = lifted(new LineMaterial({ linewidth: penPx(PEN.hair), transparent: true, opacity: 0.45, depthWrite: false }), this.lift);
+        m.depthFunc = GreaterDepth;
+        return m;
+    })();
     private readonly pickInk = new LineMaterial({ linewidth: 3 });
     private readonly hoverInk = new LineMaterial({ linewidth: 2.5 });
     private readonly pickFill = new MeshBasicMaterial({ side: DoubleSide, transparent: true, opacity: 0.18, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
@@ -209,6 +215,7 @@ export class View {
         this.back.color = this.showBacks ? css('--pg-face-back') : css(t.paper);
         this.ink.color = css(t.ink);
         this.softInk.color = css(t.ink);
+        this.hiddenInk.color = css(t.ink);
         t.axes.forEach((name, i) => { this.axisInk[i].color = css(name); this.axisDash[i].color = css(name); });
         this.pickInk.color = css('--pg-pick');
         this.hoverInk.color = css('--pg-pick');
@@ -220,7 +227,7 @@ export class View {
         const { clientWidth: w, clientHeight: h } = this.host;
         if (w === 0 || h === 0) return;
         this.renderer.setSize(w, h, false);
-        for (const m of [this.ink, this.softInk, this.pickInk, this.hoverInk, ...this.axisInk, ...this.axisDash]) m.resolution.set(w, h);
+        for (const m of [this.ink, this.softInk, this.hiddenInk, this.pickInk, this.hoverInk, ...this.axisInk, ...this.axisDash]) m.resolution.set(w, h);
         this.perspective.aspect = w / h;
         this.perspective.updateProjectionMatrix();
         this.frameParallel();
@@ -289,6 +296,7 @@ export class View {
         for (const m of this.meshes) {
             const hard: number[] = [];
             const soft: number[] = [];
+            const hidden: number[] = [];
             for (let i = 0; i < m.edgeIds.length; i++) {
                 const from = m.edgeStarts[i];
                 const to = m.edgeStarts[i + 1];
@@ -296,7 +304,15 @@ export class View {
                 if (kind === 0) solid(m.edgePoints, from, to, hard);
                 else if (kind === 1) solid(m.edgePoints, from, to, soft);
                 else if (kind === 2) dashed(m.edgePoints, from, to, [dash, dash * 0.7], hard);
-                else dashed(m.edgePoints, from, to, [dash * 1.6, dash * 0.6, dash * 0.2, dash * 0.6], hard);
+                // Folds after Yoshizawa–Randlett: a valley dashed, a mountain dash-dot-dot.
+                else dashed(m.edgePoints, from, to, [dash * 1.6, dash * 0.5, dash * 0.2, dash * 0.5, dash * 0.2, dash * 0.5], hard);
+                // Hidden edges: short, fine dashes, unlike either fold.
+                if (kind !== 1) dashed(m.edgePoints, from, to, [dash * 0.3, dash * 0.4], hidden);
+            }
+            if (hidden.length > 0) {
+                const lines = this.lines(hidden, this.hiddenInk);
+                lines.renderOrder = 1; // after the faces, so the depth it tests against is theirs
+                this.model.add(lines);
             }
             if (hard.length > 0) this.model.add(this.lines(hard, this.ink));
             if (soft.length > 0) {

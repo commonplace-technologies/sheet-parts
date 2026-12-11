@@ -107,7 +107,8 @@ function shapeLines(b: Builder, r: Result, i: number, minFold: number): void {
             }
             if (tris[o] < t) continue;
             const a2 = corner(o, v), c2 = corner(o, w);
-            if (near(a, a2) && near(c, c2)) continue;
+            // A fold runs between two pieces of a net; within a piece the surface bends smoothly.
+            if (part.member ? part.member[j] === part.member[o] : near(a, a2) && near(c, c2)) continue;
             // Two pieces of a net meet here: a fold, its sense from the model (convex folds are mountains).
             const n = [top.normal[3 * t], top.normal[3 * t + 1], top.normal[3 * t + 2]];
             const y = p(m.tri[3 * tris[o]] !== v && m.tri[3 * tris[o]] !== w ? m.tri[3 * tris[o]] : m.tri[3 * tris[o] + 1] !== v && m.tri[3 * tris[o] + 1] !== w ? m.tri[3 * tris[o] + 1] : m.tri[3 * tris[o] + 2]);
