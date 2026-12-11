@@ -62,6 +62,25 @@ function developer(s: Developable): { at: (p: V3) => V2; flat: (q: V2) => V2; pe
     };
 }
 
+/** Generator angles chosen for a surface's slit (`slit.ts`): the triangles are already split along it. */
+const slitAngles = new WeakMap<Developable, number>();
+export const slitAlong = (s: Developable, angle: number): void => { slitAngles.set(s, angle); };
+export const slitClear = (s: Developable): void => { slitAngles.delete(s); };
+
+/**
+ * The generator a wrapping piece is slit along: its angle, and the half-plane it
+ * bounds (origin `o` on the axis, `d` along it from the axis, `n` its normal, toward
+ * growing angle). Undefined when `tris` does not wrap.
+ */
+export function wrapSlit(top: MeshTopology, tris: number[], s: Developable): { angle: number; o: V3; d: V3; n: V3 } | undefined {
+    if (s.kind === 'plane') return undefined;
+    const u = unroll(top, tris, s);
+    if (u.cutAt === undefined) return undefined;
+    const e1 = perp(s.axis), e2 = cross(s.axis, e1);
+    const d: V3 = [0, 1, 2].map((k) => Math.cos(u.cutAt!) * e1[k] + Math.sin(u.cutAt!) * e2[k]) as V3;
+    return { angle: u.cutAt, o: s.kind === 'cylinder' ? s.center : s.apex, d, n: cross(s.axis, d) };
+}
+
 const wrapNear = (t: number, ref: number, period: number): number => {
     if (!period) return t;
     while (t - ref > period / 2) t -= period;
@@ -70,7 +89,7 @@ const wrapNear = (t: number, ref: number, period: number): number => {
 };
 
 /** Unroll `tris` (one connected set) on `s`: corners per triangle, and the edges where the unrolling disagrees. */
-function unroll(top: MeshTopology, tris: number[], s: Developable): { corners: V2[]; seams: [number, number][]; outline: boolean[] } {
+function unroll(top: MeshTopology, tris: number[], s: Developable): { corners: V2[]; seams: [number, number][]; outline: boolean[]; cutAt?: number } {
     const m = top.mesh, dev = developer(s);
     const index = new Map<number, number>();
     tris.forEach((t, i) => index.set(t, i));
@@ -123,22 +142,21 @@ function unroll(top: MeshTopology, tris: number[], s: Developable): { corners: V
     }
     let cb = 0;
     for (let b = 1; b < bins; b++) if (count[b] < count[cb]) cb = b;
-    const cutAt = -Math.PI + ((cb + 0.5) / bins) * 2 * Math.PI;
+    const cutAt = slitAngles.get(s) ?? -Math.PI + ((cb + 0.5) / bins) * 2 * Math.PI;
+    const from = (a: number): number => { while (a < cutAt) a += dev.period; while (a >= cutAt + dev.period) a -= dev.period; return a; };
     const gen: V2[] = new Array(3 * tris.length);
     tris.forEach((t, i) => {
-        const q0 = raw(m.tri[3 * t]);
-        let a0 = q0[0]; while (a0 < cutAt) a0 += dev.period; while (a0 >= cutAt + dev.period) a0 -= dev.period;
-        for (let k = 0; k < 3; k++) {
-            const q = raw(m.tri[3 * t + k]);
-            let a = q[0]; while (a < cutAt) a += dev.period; while (a >= cutAt + dev.period) a -= dev.period;
-            // A triangle across the slit stays whole, on its first corner's side.
-            gen[3 * i + k] = [Math.abs(a - a0) > dev.period / 2 ? wrapNear(a, a0, dev.period) : a, q[1]];
-        }
+        // A triangle across the slit stays whole, on the side of its corner farthest from the slit
+        // (a corner on the slit itself goes to its neighbours' side).
+        const as = [0, 1, 2].map((k) => from(ang(m.tri[3 * t + k])));
+        let a0 = as[0];
+        if (slitAngles.has(s)) for (const a of as) if (Math.abs(a - cutAt - dev.period / 2) < Math.abs(a0 - cutAt - dev.period / 2)) a0 = a;
+        for (let k = 0; k < 3; k++) gen[3 * i + k] = [Math.abs(as[k] - a0) > dev.period / 2 ? wrapNear(as[k], a0, dev.period) : as[k], raw(m.tri[3 * t + k])[1]];
     });
     const g = layout(top, tris, index, gen), corners = gen.map((q) => dev.flat(q));
     const length = (ss: [number, number][]): number => ss.reduce((x, [a, b]) => x + Math.hypot(...(sub(vtx(m, a), vtx(m, b)) as [number, number, number])), 0);
-    if (length(g.seams) < length(bfs.seams) && !overlaps(corners, g.outline) && !stretched(top, tris, corners, s)) return { corners, ...g };
-    return { corners: coord.map((q) => dev.flat(q!)), ...bfs };
+    if (length(g.seams) < length(bfs.seams) && !overlaps(corners, g.outline) && !stretched(top, tris, corners, s)) return { corners, ...g, cutAt };
+    return { corners: coord.map((q) => dev.flat(q!)), ...bfs, cutAt };
 }
 
 /** Seams (edges whose two triangles disagree on a shared corner) and the outline (every side with no neighbor in the piece, and both sides of a seam). */
@@ -238,7 +256,7 @@ export function overlaps(corners: V2[], outline?: boolean[]): boolean {
 }
 
 /** Connected sets of `tris` (across shared edges). */
-function components(top: MeshTopology, tris: number[]): number[][] {
+export function components(top: MeshTopology, tris: number[]): number[][] {
     const inSet = new Set(tris), seen = new Set<number>(), out: number[][] = [];
     for (const s of tris) {
         if (seen.has(s)) continue;

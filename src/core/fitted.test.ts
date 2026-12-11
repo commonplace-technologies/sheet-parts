@@ -79,4 +79,25 @@ describe('fitted method', () => {
         // Slit along one generator: a rectangle.
         expect(r.parts[0].flat).toHaveLength(4);
     });
+
+    it('slits a staggered tube straight along one generator, through the triangles', () => {
+        // Each ring turned half a segment from the last: no chain of mesh edges runs straight up.
+        const segments = 24, rings = 6, r = 60, h = 150, pos: number[] = [], tri: number[] = [];
+        for (let i = 0; i <= rings; i++) for (let j = 0; j < segments; j++) {
+            const a = (2 * Math.PI * (j + 0.5 * (i % 2))) / segments;
+            pos.push(r * Math.cos(a), r * Math.sin(a), (h * i) / rings);
+        }
+        for (let i = 0; i < rings; i++) for (let j = 0; j < segments; j++) {
+            const a = i * segments + j, b = i * segments + (j + 1) % segments, c = a + segments, d = b + segments;
+            if (i % 2) tri.push(a, b, c, b, d, c); else tri.push(a, b, d, a, d, c);
+        }
+        const res = run({ pos: Float64Array.from(pos), tri: Uint32Array.from(tri) }, { ...DEFAULTS, method: 'fitted', fitGap: 2 });
+        expect(res.parts).toHaveLength(1);
+        // A rectangle: both slit sides are straight lines the tube's height long.
+        const flat = res.parts[0].flat ?? [];
+        expect(flat).toHaveLength(4);
+        const sides = flat.map((p, i) => Math.hypot(p[0] - flat[(i + 1) % 4][0], p[1] - flat[(i + 1) % 4][1])).sort((x, y) => x - y);
+        expect(sides[0]).toBeCloseTo(h, 0);
+        expect(sides[1]).toBeCloseTo(h, 0);
+    });
 });
