@@ -111,7 +111,7 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
     if (opts.borders !== false) {
         const chartRegion = new Int32Array(charts.count);
         for (let t = 0; t < top0.nT; t++) chartRegion[charts.of[t]] = sharp.of[t];
-        charts.of = fitBorders(top0, charts.of, charts.count, (c) => charts.fits[c].surface, { gap: opts.gap, chartRegion, triRegion: sharp.of, fit: 1 });
+        charts.of = fitBorders(top0, charts.of, charts.count, (c) => charts.fits[c].surface, { gap: opts.gap, chartRegion, triRegion: sharp.of });
     }
     // Seams cut straight through the triangles they cross, where both sides stay within the gap.
     let top = top0;
