@@ -22,6 +22,26 @@ const viewHost = $<HTMLDivElement>('view');
 const flatPane = $<HTMLDivElement>('flat');
 const view = new View(viewHost, () => {}, 0.001);
 
+// The settings panel (HOUSE_STYLE §18c): it starts folded in a frame (a
+// portfolio page's embed) and open in its own tab; ?panel=open|folded
+// overrides both. The fold is not remembered.
+const settings = $<HTMLElement>('settings');
+const settingsFold = $<HTMLButtonElement>('settings-fold');
+function panelStartsOpen(search: string, framed: boolean): boolean {
+    const asked = new URLSearchParams(search).get('panel');
+    if (asked === 'open' || asked === 'folded') return asked === 'open';
+    return !framed;
+}
+function setSettingsOpen(open: boolean): void {
+    settings.classList.toggle('folded', !open);
+    settingsFold.setAttribute('aria-expanded', String(open));
+    settingsFold.querySelector('.side-fold-caret')!.textContent = open ? '\u25BE' : '\u25B8';
+    // Fit frames what the open panel leaves clear: its width and both insets.
+    view.setCoveredRight(open ? settings.offsetWidth + 2 * parseFloat(getComputedStyle(settings).right || '0') : 0);
+}
+settingsFold.addEventListener('click', () => setSettingsOpen(settings.classList.contains('folded')));
+setSettingsOpen(panelStartsOpen(location.search, window.self !== window.top));
+
 type Show = 'model' | 'parts' | 'sheets';
 let show: Show = 'parts';
 /** The mesh as read, and as used: turned Z-up when the file is Y-up. */

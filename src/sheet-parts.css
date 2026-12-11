@@ -42,11 +42,34 @@ body {
 label.house-button { cursor: pointer; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 360px); }
-.pane { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
-.side { border-left: var(--rule-hair) solid var(--border-color); }
-.side-scroll { overflow: auto; padding: var(--space-md) var(--space-lg); display: flex; flex-direction: column; gap: var(--space-md); }
+main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pane { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+
+/* The settings panel floats over the view at the right (HOUSE_STYLE §18c):
+   an island as tall as its open sections, scrolling once it would reach the
+   status bar. It folds whole to its head; it starts folded in a frame and
+   open in its own tab (main.ts). */
+.side {
+    flex-direction: column; align-items: stretch;
+    width: var(--frame-panel); max-width: calc(100% - 2 * var(--frame-float));
+    max-height: calc(100% - 2 * var(--frame-float));
+}
+.side-fold {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm);
+    width: 100%; min-height: 24px; padding: var(--space-xs) var(--space-md);
+    border: 0; background: none; color: var(--text-color); font: inherit; cursor: pointer;
+    transition: var(--transition, opacity 0.15s linear);
+}
+.side-fold:hover { opacity: 0.5; }
+.side-fold .house-panel-title { margin: 0; }
+.side-scroll {
+    min-height: 0; overflow: auto; padding: var(--space-sm) var(--space-md) var(--space-md);
+    border-top: var(--rule-hair) solid var(--border-color);
+    display: flex; flex-direction: column; gap: var(--space-md);
+}
 .side .house-panel-section:first-child { border-top: 0; padding-top: 0; }
+.side.folded { width: auto; }
+.side.folded .side-scroll { display: none; }
 .house-labeled-row select { width: 100%; }
 .parts-table { font-size: 12px; }
 .parts-table td, .parts-table th { padding: var(--space-xxs) var(--space-sm) var(--space-xxs) 0; }
@@ -60,9 +83,11 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1
 .view:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
 .view canvas { display: block; width: 100%; height: 100%; }
 .float { position: absolute; top: var(--frame-float); display: flex; align-items: stretch; z-index: 1; }
+.float-row { gap: var(--frame-float); flex-wrap: wrap; max-width: calc(100% - 2 * var(--frame-float)); }
+.float-row > .house-editor-float { display: flex; align-items: stretch; }
 .float-start { left: var(--frame-float); }
 .float-end { right: var(--frame-float); }
-.float > .house-segmented { border: 0; }
+.float-row .house-segmented { border: 0; }
 .view-tools { gap: var(--space-xxs); padding: 0 var(--space-xxs); }
 .view-tools .house-status-toggle { color: var(--text-color); }
 
@@ -87,7 +112,7 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1
 .status { display: flex; align-items: center; padding: 0 var(--space-sm); color: var(--text-light); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .status[data-state="error"] { color: var(--danger); font-weight: 700; }
 
-@media (max-width: 860px) {
-    main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(320px, 1fr) auto; }
-    .side { border-left: 0; border-top: var(--rule-hair) solid var(--border-color); }
+/* On a phone the panel stays an island; it starts under the view's tools. */
+@media (max-width: 600px) {
+    .side { top: calc(2 * var(--frame-float) + 2 * 24px + var(--frame-float)); max-height: calc(100% - 4 * var(--frame-float) - 48px); }
 }
