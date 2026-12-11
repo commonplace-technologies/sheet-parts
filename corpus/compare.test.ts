@@ -59,14 +59,21 @@ describe.each(CASES)('$name', (c) => {
             cutLength: Math.round(r.drawn.reduce((s, d) => s + d.cut.reduce((t, p, i) => { const q = d.cut[(i + 1) % d.cut.length]; return t + Math.hypot(q[0] - p[0], q[1] - p[1]); }, 0), 0)),
         };
         writeFileSync(path.join(outDir, `${c.name}-${method}.json`), JSON.stringify(stats));
-        // Each triangle's color (255: no part), and the edges between parts.
+        // Each triangle's color (255: no part), and the edges between parts, on the mesh the parts were cut from.
+        // Fitted parts split triangles along straightened seams, so they are drawn on their own mesh.
+        const tm = r.top.mesh;
+        const tbuf = Buffer.alloc(8 + tm.pos.length * 4 + tm.tri.length * 4);
+        tbuf.writeUInt32LE(tm.pos.length / 3, 0); tbuf.writeUInt32LE(tm.tri.length / 3, 4);
+        tm.pos.forEach((x, i) => tbuf.writeFloatLE(x, 8 + 4 * i));
+        tm.tri.forEach((v, i) => tbuf.writeUInt32LE(v, 8 + 4 * tm.pos.length + 4 * i));
+        writeFileSync(path.join(outDir, `${c.name}-${method}.top.bin`), tbuf);
         const col = new Uint8Array(r.top.nT);
         for (let t = 0; t < r.top.nT; t++) { const g = r.regions.of[t]; col[t] = g >= 0 ? r.regionColor[g] : 255; }
         writeFileSync(path.join(outDir, `${c.name}-${method}.col.bin`), col);
         const edges: number[] = [];
         const seen = new Map<string, number>();
         for (let t = 0; t < r.top.nT; t++) for (let k = 0; k < 3; k++) {
-            const a = mesh.tri[3 * t + k], b2 = mesh.tri[3 * t + (k + 1) % 3];
+            const a = tm.tri[3 * t + k], b2 = tm.tri[3 * t + (k + 1) % 3];
             const key = a < b2 ? `${a},${b2}` : `${b2},${a}`;
             const o = seen.get(key);
             if (o === undefined) seen.set(key, t);
