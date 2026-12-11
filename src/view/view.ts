@@ -482,8 +482,29 @@ export class View {
             camera.updateProjectionMatrix();
         }
         this.frameParallel();
+        this.keepClearOf(center);
         this.controls.update();
         this.draw();
+    }
+
+    /** Pixels at the view's right edge that a floating panel covers (0 when it is folded). */
+    private coveredRight = 0;
+
+    /** Fit and the standard views frame the part of the view the settings panel leaves clear (HOUSE_STYLE §18). */
+    setCoveredRight(px: number): void {
+        this.coveredRight = Math.max(0, px);
+    }
+
+    /** Slide the camera so `center` sits in the middle of the clear region rather than of the whole view. */
+    private keepClearOf(center: Vector3): void {
+        const { clientWidth: w, clientHeight: h } = this.host;
+        if (!(this.coveredRight > 0) || w === 0 || h === 0 || this.coveredRight >= w / 2) return; // a narrow view: the panel covers it, nothing to center in
+        for (const camera of [this.perspective, this.parallel]) camera.updateMatrixWorld();
+        const wpp = worldPerPixel(this.camera, center, h);
+        const right = new Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
+        const shift = right.multiplyScalar((this.coveredRight / 2) * wpp);
+        for (const camera of [this.perspective, this.parallel]) camera.position.add(shift);
+        this.controls.target.add(shift);
     }
 
     setView(name: ViewName): void {
