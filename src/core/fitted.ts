@@ -11,6 +11,7 @@ import { developChart, type FlatPiece } from './develop';
 import { foldedNets, type FoldLine } from './nets';
 import { projectTo, type Developable } from './developable';
 import { straightenSeams } from './straighten';
+import { fitBorders } from './borders';
 import { selfCrossings } from './unfold';
 export { projectTo };
 import { centroid, cutPath } from './joins';
@@ -101,8 +102,14 @@ function traceLoops(top: MeshTopology, piece: FlatPiece, pieceOf: Int32Array): {
     return { loops, neighbor };
 }
 
-export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: number; detail: number; flapDepth: number; fold?: number; room?: V2; straighten?: boolean; minHinge?: number }): Fitted {
+export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: number; detail: number; flapDepth: number; fold?: number; room?: V2; straighten?: boolean; borders?: boolean; minHinge?: number }): Fitted {
     const charts = developableCharts(top0, sharp, { gap: opts.gap });
+    // Borders as short as the gap allows, fitted over the whole mesh at once.
+    if (opts.borders !== false) {
+        const chartRegion = new Int32Array(charts.count);
+        for (let t = 0; t < top0.nT; t++) chartRegion[charts.of[t]] = sharp.of[t];
+        charts.of = fitBorders(top0, charts.of, charts.count, (c) => charts.fits[c].surface, { gap: opts.gap, chartRegion, triRegion: sharp.of });
+    }
     // Seams cut straight through the triangles they cross, where both sides stay within the gap.
     let top = top0;
     if (opts.straighten !== false) {
