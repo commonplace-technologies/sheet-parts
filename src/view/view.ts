@@ -114,8 +114,10 @@ export class View {
     /** Front faces in their drawing's own colors (`MeshDrawing.faceColors`). */
     private readonly frontColored = new MeshLambertMaterial({ side: FrontSide, vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     private readonly back = new MeshLambertMaterial({ side: BackSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
-    private readonly ink = new LineMaterial({ linewidth: penPx(PEN.object) });
-    private readonly softInk = new LineMaterial({ linewidth: penPx(PEN.hair) });
+    /** How far edges show through faces in front of them (`MeshDrawing.edgeLift`), model units. */
+    private readonly lift = { value: 0 };
+    private readonly ink = lifted(new LineMaterial({ linewidth: penPx(PEN.object) }), this.lift);
+    private readonly softInk = lifted(new LineMaterial({ linewidth: penPx(PEN.hair) }), this.lift);
     private readonly pickInk = new LineMaterial({ linewidth: 3 });
     private readonly hoverInk = new LineMaterial({ linewidth: 2.5 });
     private readonly pickFill = new MeshBasicMaterial({ side: DoubleSide, transparent: true, opacity: 0.18, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
@@ -237,6 +239,7 @@ export class View {
     setMeshes(meshes: readonly MeshDrawing[]): void {
         const before = this.bounds.clone();
         this.meshes = meshes;
+        this.lift.value = Math.max(0, ...meshes.map((m) => m.edgeLift ?? 0));
         this.picked = null;
         this.hovered = null;
         this.rebuild();
@@ -675,4 +678,29 @@ export class View {
             }
         }
     }
+}
+
+/**
+ * `material` with its segments moved toward the eye by `lift` before the depth test: along the view ray in
+ * perspective, so they stay where they are on screen, and along view z in parallel. An edge then shows through
+ * a face that stands less than `lift` in front of it, and stays hidden behind anything farther in front.
+ */
+function lifted(material: LineMaterial, lift: { value: number }): LineMaterial {
+    material.onBeforeCompile = (shader) => {
+        shader.uniforms.lift = lift;
+        shader.vertexShader = shader.vertexShader
+            .replace('void main() {', 'uniform float lift;\nvoid main() {')
+            .replace('vec4 end = modelViewMatrix * vec4( instanceEnd, 1.0 );', `vec4 end = modelViewMatrix * vec4( instanceEnd, 1.0 );
+            if ( lift > 0.0 ) {
+                if ( projectionMatrix[ 2 ][ 3 ] == - 1.0 ) {
+                    start.xyz *= max( 0.05, 1.0 - lift / length( start.xyz ) );
+                    end.xyz *= max( 0.05, 1.0 - lift / length( end.xyz ) );
+                } else {
+                    start.z += lift;
+                    end.z += lift;
+                }
+            }`);
+    };
+    material.customProgramCacheKey = () => 'lifted';
+    return material;
 }

@@ -76,7 +76,9 @@ export function partsDrawing(r: Result, minFoldDeg: number): MeshDrawing {
         edge(b, `outline ${i + 1}`, 0, [...pts, pts[0]]);
         for (const f of part.folds) if (Math.abs(f.angle) > minFold) edge(b, `bend ${i + 1}.${f.a}-${f.b}`, f.angle > 0 ? 2 : 3, [pts[f.a], pts[f.b]]);
     });
-    return finish(b, 'Parts', `${r.drawn.length} parts`);
+    // Each part lies up to its gap off the model, so a neighbour can stand up to twice that in front of its outline.
+    const lift = 2 * r.parts.reduce((m, q) => Math.max(m, q.deviation), 0);
+    return { ...finish(b, 'Parts', `${r.drawn.length} parts`), edgeLift: lift };
 }
 
 /**

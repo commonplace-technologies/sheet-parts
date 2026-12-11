@@ -26,6 +26,11 @@ export interface MeshDrawing {
     edgeStarts: Uint32Array;
     /** `x, y, z` per point. */
     edgePoints: Float32Array;
+    /**
+     * Edges still show through faces up to this far in front of them, model units. Fitted parts each sit up to the
+     * gap off the model, so at a seam a neighbour's face can stand in front of a part's outline by about twice that.
+     */
+    edgeLift?: number;
     vertexIds: string[];
     /** `x, y, z` per vertex in `vertexIds`. */
     vertexPositions: Float32Array;
