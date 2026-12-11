@@ -103,13 +103,21 @@ function render(pos, tri, col, edges, az, el) {
 
 const want = process.argv.slice(2);
 const models = readdirSync(dir).filter((f) => f.endsWith('.mesh.bin')).map((f) => f.slice(0, -9)).filter((m) => !want.length || want.includes(m));
-for (const m of models) {
-    const buf = readFileSync(path.join(dir, `${m}.mesh.bin`));
+const load = (file) => {
+    const buf = readFileSync(file);
     const nV = buf.readUInt32LE(0), nT = buf.readUInt32LE(4);
-    const pos = new Float32Array(buf.buffer.slice(buf.byteOffset + 8, buf.byteOffset + 8 + 12 * nV));
-    const tri = new Uint32Array(buf.buffer.slice(buf.byteOffset + 8 + 12 * nV, buf.byteOffset + 8 + 12 * nV + 12 * nT));
+    return {
+        pos: new Float32Array(buf.buffer.slice(buf.byteOffset + 8, buf.byteOffset + 8 + 12 * nV)),
+        tri: new Uint32Array(buf.buffer.slice(buf.byteOffset + 8 + 12 * nV, buf.byteOffset + 8 + 12 * nV + 12 * nT)),
+    };
+};
+for (const m of models) {
+    const model = load(path.join(dir, `${m}.mesh.bin`));
     for (const method of ['lamina', 'fitted']) {
         if (!existsSync(path.join(dir, `${m}-${method}.col.bin`))) continue;
+        // A run's colors and edges number the triangles of the mesh its parts were cut from.
+        const own = path.join(dir, `${m}-${method}.top.bin`);
+        const { pos, tri } = existsSync(own) ? load(own) : model;
         const col = readFileSync(path.join(dir, `${m}-${method}.col.bin`));
         const eb = readFileSync(path.join(dir, `${m}-${method}.edge.bin`));
         const edges = new Uint32Array(eb.buffer.slice(eb.byteOffset, eb.byteOffset + eb.length));
