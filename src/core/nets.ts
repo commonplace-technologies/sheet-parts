@@ -67,15 +67,14 @@ function fitsIn(pts: V2[], w: number, h: number): boolean {
     return false;
 }
 
-/**
- * The shortest seam two pieces fold along: the larger of a fraction of the smaller piece's size (the square root of
- * its area), so a large piece never hangs off a corner, and a fraction of the model's diagonal, so a hinge is long
- * enough to fold by hand (ADR-138 Q4, John Bacus, 2026-12-10).
- */
-const HINGE = 0.25, HINGE_DIAGONAL = 0.01;
+/** The shortest seam two pieces fold along, as a fraction of the smaller piece's size (the square root of its area). */
+const HINGE = 0.25;
 
-/** `room`: the largest net, w × h (a sheet less its margins and flaps); a join that would not fit is skipped. */
-export function foldedNets(top: MeshTopology, pieces: FlatPiece[], pieceOf: Int32Array, tol: number, room: V2 = [Infinity, Infinity]): { nets: Net[]; netOf: Int32Array } {
+/**
+ * `room`: the largest net, w × h (a sheet less its margins and flaps); a join that would not fit is skipped.
+ * `minHinge`: no seam shorter than this is folded, whatever the pieces' size (a setting, default 0; ADR-138 Q4).
+ */
+export function foldedNets(top: MeshTopology, pieces: FlatPiece[], pieceOf: Int32Array, tol: number, room: V2 = [Infinity, Infinity], minHinge = 0): { nets: Net[]; netOf: Int32Array } {
     const m = top.mesh;
     const idx = new Int32Array(top.nT);
     pieces.forEach((p) => p.tris.forEach((t, i) => { idx[t] = i; }));
@@ -124,10 +123,7 @@ export function foldedNets(top: MeshTopology, pieces: FlatPiece[], pieceOf: Int3
         }
         return Math.sqrt(a);
     });
-    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-    for (let i = 0; i < m.pos.length; i++) { lo[i % 3] = Math.min(lo[i % 3], m.pos[i]); hi[i % 3] = Math.max(hi[i % 3], m.pos[i]); }
-    const floor = HINGE_DIAGONAL * Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
-    const candidates = [...pairs.values()].filter((e) => e.len >= Math.max(floor, HINGE * Math.min(size[e.a], size[e.b]))).filter((e) => { const q = seamPoints(e, frames[e.a], frames[e.b]); return fit(q.from, q.to).miss <= tol; }).sort((x, y) => y.len - x.len);
+    const candidates = [...pairs.values()].filter((e) => e.len >= Math.max(minHinge, HINGE * Math.min(size[e.a], size[e.b]))).filter((e) => { const q = seamPoints(e, frames[e.a], frames[e.b]); return fit(q.from, q.to).miss <= tol; }).sort((x, y) => y.len - x.len);
 
     const parent = pieces.map((_, i) => i);
     const find = (x: number): number => (parent[x] === x ? x : (parent[x] = find(parent[x])));

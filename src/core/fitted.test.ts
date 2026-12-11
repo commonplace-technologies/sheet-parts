@@ -27,6 +27,13 @@ describe('fitted method', () => {
         expect(a / 2).toBeCloseTo(2 * (120 * 80 + 80 * 60 + 120 * 60), 3);
     });
 
+    it('folds only seams at least the shortest-fold setting long', () => {
+        // Diagonal ≈ 156 mm; 60% of it (94 mm) admits only the 120 mm edges: a strip of four sides, and the two ends apart.
+        const r = run(box(120, 80, 60), { ...DEFAULTS, method: 'fitted', fitGap: 1, fitHinge: 0.6 });
+        expect(r.drawn.length).toBe(3);
+        expect(run(box(120, 80, 60), { ...DEFAULTS, method: 'fitted', fitGap: 1 }).drawn.length).toBe(1);
+    });
+
     it('lays an egg out in parts within the gap, none crossing itself', () => {
         const r = run(egg(80), { ...DEFAULTS, method: 'fitted', fitGap: 2 });
         expect(r.parts.length).toBeGreaterThan(2);

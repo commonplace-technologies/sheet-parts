@@ -101,7 +101,7 @@ function traceLoops(top: MeshTopology, piece: FlatPiece, pieceOf: Int32Array): {
     return { loops, neighbor };
 }
 
-export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: number; detail: number; flapDepth: number; fold?: number; room?: V2; straighten?: boolean }): Fitted {
+export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: number; detail: number; flapDepth: number; fold?: number; room?: V2; straighten?: boolean; minHinge?: number }): Fitted {
     const charts = developableCharts(top0, sharp, { gap: opts.gap });
     // Seams cut straight through the triangles they cross, where both sides stay within the gap.
     let top = top0;
@@ -119,7 +119,7 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
     pieces.forEach(({ piece }, r) => { for (const t of piece.tris) of[t] = r; });
     // Folded nets: neighbours whose seam lies flat alike stay joined, with a fold line between them.
     if (opts.fold && opts.fold > 0) {
-        const { nets, netOf } = foldedNets(top, pieces.map((q) => q.piece), of, opts.fold, opts.room);
+        const { nets, netOf } = foldedNets(top, pieces.map((q) => q.piece), of, opts.fold, opts.room, opts.minHinge);
         pieces = nets.map((n) => ({
             piece: n.piece, chart: pieces[n.members[0]].chart, gap: Math.max(...n.members.map((x) => pieces[x].gap)), folds: n.folds, count: n.members.length,
         }));
