@@ -171,11 +171,21 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
         const points: OutlinePoint[] = outer.verts.map((v, i) => ({ v, p: vtx(top.mesh, v), n: [0, 0, 1], seam: seamOfSide[i] }));
         const outline: RegionOutline = { region: r, tris: piece.tris, points, cuts: piece.seams };
         outlines.push(outline);
-        const shape = piece.tris.map((t): [V3, V3, V3] => {
-            const m = top.mesh;
-            // Each triangle onto its own chart's surface: a folded net spans several.
-            return [0, 1, 2].map((k) => projectTo(charts.fits[charts.of[t]].surface, vtx(m, m.tri[3 * t + k]))) as [V3, V3, V3];
-        });
+        // Each triangle onto its own chart's surface: a folded net spans several. A corner its pieces share at a fold
+        // goes to the mean of its places on their surfaces, so the net stays in one piece in 3D, as the paper does.
+        const m = top.mesh;
+        const places = new Map<number, Map<number, V3>>();
+        for (const t of piece.tris) for (let k = 0; k < 3; k++) {
+            const v = m.tri[3 * t + k], c = charts.of[t];
+            let e = places.get(v);
+            if (!e) places.set(v, (e = new Map()));
+            if (!e.has(c)) e.set(c, projectTo(charts.fits[c].surface, vtx(m, v)));
+        }
+        const at = (v: number): V3 => {
+            const qs = [...places.get(v)!.values()];
+            return [0, 1, 2].map((k) => qs.reduce((a, q) => a + q[k], 0) / qs.length) as V3;
+        };
+        const shape = piece.tris.map((t): [V3, V3, V3] => [at(m.tri[3 * t]), at(m.tri[3 * t + 1]), at(m.tri[3 * t + 2])]);
         parts.push({ region: r, outline, flat: outer.flat, holes: thinned.slice(1).map((l) => l.flat), surface, gap, shape, folds: folds.map((f) => ({ a: fix(f.a), b: fix(f.b), angle: f.angle })), pieces: count });
     });
     return { top, regions, outlines: { regions: outlines, seams, tolerance: opts.detail }, parts };
