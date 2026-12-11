@@ -49,12 +49,14 @@ export interface Params {
     fitStraight: boolean;
     /** Fitted method: join neighbouring pieces into folded nets where their seam's flat images match within this, mm; 0 for one piece per part. */
     fitFold: number;
+    /** Fitted method: the shortest seam a fold may join, as a fraction of the model's diagonal; 0 for no floor. */
+    fitHinge: number;
 }
 
 export const DEFAULTS: Params = {
     unit: 1, sharpDeg: 30, targetParts: 0, flex: 0.5, detail: 0.004, maxPoints: 60,
     flapDepth: 8, minFoldDeg: 1, sheetW: 610, sheetH: 457, margin: 10, gap: 6, autoSplit: true,
-    method: 'lamina', fitGap: 4, fitFold: 0.5, fitStraight: true,
+    method: 'lamina', fitGap: 4, fitFold: 0.5, fitStraight: true, fitHinge: 0,
 };
 
 export interface PartResult {
@@ -159,7 +161,7 @@ export function run(input: TriMesh, p: Params): Result {
     return finish(regions, outlines, parts);
 
     function runFitted(): Result {
-        const f = fittedParts(top, sharp, { gap: p.fitGap, detail: p.detail * diag, flapDepth: p.flapDepth, fold: p.fitFold, straighten: p.fitStraight,
+        const f = fittedParts(top, sharp, { gap: p.fitGap, detail: p.detail * diag, flapDepth: p.flapDepth, fold: p.fitFold, straighten: p.fitStraight, minHinge: p.fitHinge * diag,
             room: [p.sheetW - 2 * p.margin - 2 * p.flapDepth, p.sheetH - 2 * p.margin - 2 * p.flapDepth] });
         const fparts: PartResult[] = f.parts.map((q) => {
             const c = fittedCut(q, f.outlines.seams, p.flapDepth);

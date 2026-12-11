@@ -34,6 +34,7 @@ let fitNext = true;
 const sliders: [string, (v: number) => string][] = [
     ['sharp', (v) => `${v}°`], ['parts', (v) => (v === 0 ? 'Auto' : String(v))],
     ['flex', (v) => v.toFixed(2)], ['detail', (v) => v.toFixed(2)], ['flap', (v) => `${v} mm`], ['fitgap', (v) => `${v} mm`],
+    ['hinge', (v) => (v === 0 ? 'Any' : `${v}%`)],
 ];
 for (const [id, fmt] of sliders) {
     const input = $<HTMLInputElement>(id), out = $<HTMLOutputElement>(`${id}-out`);
@@ -41,13 +42,14 @@ for (const [id, fmt] of sliders) {
 }
 $('up').addEventListener('change', () => { orient(); fitNext = true; schedule(); });
 function orient(): void { mesh = source && ($<HTMLSelectElement>('up').value === 'y' ? yUpToZUp(source) : source); }
-for (const id of ['units', 'sheet', 'autosplit', 'fold']) $(id).addEventListener('change', () => { fitNext = id === 'units'; schedule(); });
+for (const id of ['units', 'sheet', 'autosplit', 'fold']) $(id).addEventListener('change', () => { fitNext = id === 'units'; if (id === 'fold') methodControls(); schedule(); });
 /** The triangulated method's own controls are off while the fitted method is on. */
 function methodControls(): void {
     const fitted = $<HTMLSelectElement>('method').value === 'fitted';
     for (const id of ['parts', 'autosplit', 'flex']) $<HTMLInputElement>(id).disabled = fitted;
     $('fitgap-field').hidden = !fitted;
     $('fold-field').hidden = !fitted;
+    $('hinge-field').hidden = !fitted || !$<HTMLInputElement>('fold').checked;
 }
 $('method').addEventListener('change', () => { methodControls(); schedule(); });
 methodControls();
@@ -70,6 +72,7 @@ function params(): Params {
         method: $<HTMLSelectElement>('method').value === 'lamina' ? 'lamina' : 'fitted',
         fitGap: Number($<HTMLInputElement>('fitgap').value),
         fitFold: $<HTMLInputElement>('fold').checked ? 0.5 : 0,
+        fitHinge: Number($<HTMLInputElement>('hinge').value) / 100,
     };
 }
 
