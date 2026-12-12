@@ -13,6 +13,7 @@ import { bounds, yUpToZUp, type TriMesh } from './core/mesh';
 import { readMeshFile } from './core/obj';
 import { DEFAULTS, scaleMesh, type Params, type Result } from './core/pipeline';
 import { SAMPLES } from './core/samples';
+import { CREDIT, TRIANGULATED_LABEL } from './core/method';
 import teapotUrl from './models/teapot.obj?url';
 import bunnyUrl from './models/stanford-bunny.obj?url';
 
@@ -21,6 +22,10 @@ const status = $('status');
 const viewHost = $<HTMLDivElement>('view');
 const flatPane = $<HTMLDivElement>('flat');
 const view = new View(viewHost, () => {}, 0.001);
+
+// The method's name comes from one place (`core/method.ts`).
+$<HTMLSelectElement>('method').querySelector('option[value="lamina"]')!.textContent = TRIANGULATED_LABEL;
+document.querySelector('.credit')!.textContent = CREDIT;
 
 // The settings panel (HOUSE_STYLE §18c): it starts folded in a frame (a
 // portfolio page's embed) and open in its own tab; ?panel=open|folded

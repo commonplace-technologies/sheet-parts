@@ -3,7 +3,7 @@
  * spanning patches, flat parts with folds, cut paths with flaps, sheets.
  * Lengths are millimeters throughout (the mesh is scaled on the way in).
  */
-import { cutPath, centroid, type CutPath } from './joins';
+import { cutPath, centroid, glueRuns, seamLabels, type CutPath, type GlueLoop } from './joins';
 import { fittedCut, fittedParts } from './fitted';
 import type { FoldLine } from './nets';
 import { packSheets, type Sheets } from './layout';
@@ -90,6 +90,8 @@ export interface PartResult {
     member?: number[];
     /** Fitted: how many developable pieces the part holds. */
     pieces?: number;
+    /** Fitted: the outline's loops before thinning, for numbering the seams (`glueRuns`). */
+    glue?: GlueLoop[];
 }
 
 export interface Result {
@@ -177,7 +179,7 @@ export function run(input: TriMesh, p: Params): Result {
             for (const v of c.cut) { x0 = Math.min(x0, v[0]); y0 = Math.min(y0, v[1]); x1 = Math.max(x1, v[0]); y1 = Math.max(y1, v[1]); }
             return {
                 region: q.region, outline: q.outline, flat: q.flat, folds: [], crossings: 0, deviation: q.gap,
-                cut: { cut: c.cut, score: c.score }, size: [x1 - x0, y1 - y0], shape: q.shape, holes: q.holes, creases: q.folds, pieces: q.pieces, member: q.member,
+                cut: { cut: c.cut, score: c.score }, size: [x1 - x0, y1 - y0], shape: q.shape, holes: q.holes, creases: q.folds, pieces: q.pieces, member: q.member, glue: q.glue,
             };
         });
         return finish(f.regions, f.outlines, fparts, f.top);
@@ -195,11 +197,22 @@ export function run(input: TriMesh, p: Params): Result {
             ...(part.creases ?? []).filter((f) => f.angle * sign > minFold).map((f): [V2, V2] => [f.a, f.b]),
         ];
         const small = Math.min(part.size[0], part.size[1]);
+        const labelHeight = Math.max(3, Math.min(14, small * 0.12));
         drawn.push({
             cut: part.cut.cut, score: part.cut.score, valley: lines(1), mountain: lines(-1),
-            holes: part.holes, label: String(i + 1), color: regionColor[part.region], labelAt: centroid(part.flat), labelHeight: Math.max(3, Math.min(14, small * 0.12)),
+            holes: part.holes, label: String(i + 1), color: regionColor[part.region], labelAt: centroid(part.flat), labelHeight,
         });
         drawnPart.push(i);
+    });
+    // Seam numbers: both sides of every glued edge carry the same one, never round a corner.
+    const loops: GlueLoop[][] = drawnPart.map((i) => parts[i].glue ?? [{
+        v: parts[i].outline.points.map((q) => q.v), flat: parts[i].flat!,
+        self: parts[i].outline.points.map((q) => q.seam >= 0 && outlines.seams[q.seam].regions[0] === outlines.seams[q.seam].regions[1]),
+    }]);
+    const runs = glueRuns(loops.flat());
+    let at = 0;
+    drawn.forEach((d, k) => {
+        d.seamLabels = loops[k].flatMap((l, h) => seamLabels(l.flat, runs[at++], Math.min(5, 0.6 * d.labelHeight), h > 0));
     });
     const sheets = packSheets(drawn.map((d) => d.cut), p.sheetW, p.sheetH, p.margin, p.gap);
     return { top: tp, model: top, regions, regionColor, outlines, parts, sheets, drawn, drawnPart, diagonal: diag, timeMs: performance.now() - t0 };

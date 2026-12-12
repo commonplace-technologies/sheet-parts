@@ -16,7 +16,7 @@ import { straightenSeams } from './straighten';
 import { fitBorders } from './borders';
 import { selfCrossings } from './unfold';
 export { projectTo };
-import { centroid, cutPath } from './joins';
+import { centroid, cutPath, type GlueLoop } from './joins';
 import { vtx, type MeshTopology } from './mesh';
 import type { OutlinePoint, Outlines, RegionOutline, Seam } from './outline';
 import type { Regions } from './regions';
@@ -37,6 +37,8 @@ export interface FittedPart {
     folds: FoldLine[];
     /** How many developable pieces the part holds (more than one in a folded net). */
     pieces: number;
+    /** The outer loop, then the holes, before thinning: for pairing the sides to glue (`joins.ts` `glueRuns`). */
+    glue: GlueLoop[];
     /** Per triangle of `outline.tris`, which developable piece of the net it is in; a fold runs between two. */
     member: number[];
 }
@@ -212,7 +214,8 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
             return [0, 1, 2].map((k) => qs.reduce((a, q) => a + q[k], 0) / qs.length) as V3;
         };
         const shape = piece.tris.map((t): [V3, V3, V3] => [at(m.tri[3 * t]), at(m.tri[3 * t + 1]), at(m.tri[3 * t + 2])]);
-        parts.push({ region: r, outline, flat: outer.flat, holes: thinned.slice(1).map((l) => l.flat), surface, gap, shape, folds: folds.map((f) => ({ a: fix(f.a), b: fix(f.b), angle: f.angle })), pieces: count, member: piece.tris.map((t) => member[t]) });
+        const glue: GlueLoop[] = loops.map((l) => ({ v: l.verts, flat: l.flat.map(fix), self: l.seam.map((nb) => nb === r) }));
+        parts.push({ region: r, outline, glue, flat: outer.flat, holes: thinned.slice(1).map((l) => l.flat), surface, gap, shape, folds: folds.map((f) => ({ a: fix(f.a), b: fix(f.b), angle: f.angle })), pieces: count, member: piece.tris.map((t) => member[t]) });
     });
     return { top, regions, outlines: { regions: outlines, seams, tolerance: opts.detail }, parts };
 }

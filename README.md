@@ -19,8 +19,9 @@ Pages (`.github/workflows/pages.yml`). The build uses a relative base, so it
 works at any path. One-time setup: Settings → Pages → Source: GitHub Actions.
 
 The method follows Paul Haeberli's Lamina (2004) and his US patent
-6,819,966, which lapsed in 2016. Nothing from that program is used here: the
-code is written from the published description and the papers below.
+6,819,966, which has expired. Nothing from that program is used here: the
+code is written from the published description and the papers below. The
+name shown on the page comes from one place, `src/core/method.ts`.
 
 ## How it works
 
@@ -56,7 +57,11 @@ code is written from the published description and the papers below.
    rotating calipers over the convex hull (Andrew's monotone chain), then
    packed onto sheets in shelves.
 7. **DXF.** Release 12 DXF, millimeters, one layer per line kind: `CUT`,
-   `SCORE`, `VALLEY`, `MOUNTAIN`, `TEXT`, `SHEET`.
+   `SCORE`, `VALLEY`, `MOUNTAIN`, `TEXT` (part numbers), `SEAM`, `SHEET`.
+   Every glued edge is numbered on the `SEAM` layer, set along the edge
+   just inside the part, and the edge it glues to on the other part carries
+   the same number. A run of edges that glue to one run of another part
+   shares one number; inside a folded net a number never wraps a corner.
 
 The steps are in `src/core/`; the page draws them with a view taken from the
 Commonplace kernel's testbed (`src/view/`), in the house style vendored
@@ -67,7 +72,11 @@ seam have the same length.
 
 ## Sample models
 
-The *Sample* menu includes two classic test models, loaded from `src/models/` and scaled to 200 mm: the
+The *Sample* menu starts with shapes made in `src/core/samples.ts`: a
+twisted box, an egg, a free-form shell (a lobed, twisted closed form in the
+spirit of the bent-sheet sculptures made with Lamina), a lampshade (an open
+cone cut short, which lies flat as one ring segment), an open tube and a box.
+It also includes two classic test models, loaded from `src/models/` and scaled to 200 mm: the
 Utah teapot (Martin Newell, 1975) and the Stanford bunny (Stanford 3D Scanning Repository, Greg Turk and
 Marc Levoy, 1994). Both copies come from
 [alecjacobson/common-3d-test-models](https://github.com/alecjacobson/common-3d-test-models).
