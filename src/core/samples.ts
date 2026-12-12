@@ -72,9 +72,47 @@ export function egg(r: number, segments = 24, rings = 16): TriMesh {
     return { pos: Float64Array.from(pos), tri: Uint32Array.from(tri) };
 }
 
+/** An open cone cut short, like a lampshade: `r0` at the bottom, `r1` at the top, its outside facing out. */
+export function frustum(r0: number, r1: number, h: number, segments = 48, rings = 6): TriMesh {
+    const g = grid(rings, segments, (i, j) => {
+        const a = (2 * Math.PI * j) / segments, r = r0 + ((r1 - r0) * i) / rings;
+        return [r * Math.cos(a), r * Math.sin(a), (h * i) / rings];
+    }, true);
+    return { pos: Float64Array.from(g.pos), tri: Uint32Array.from(g.tri) };
+}
+
+/**
+ * A free-form closed shell, smooth and lobed, after the bent-sheet
+ * sculptures made with Lamina: a sphere whose radius swells and pinches
+ * with a few low harmonics, twisted about its axis as it rises.
+ */
+export function freeForm(r: number, segments = 64, rings = 40): TriMesh {
+    const at = (v: number, a: number): [number, number, number] => {
+        const twist = a + 0.9 * v;
+        const k = 1 + 0.28 * Math.cos(3 * twist) * Math.cos(v) + 0.12 * Math.sin(2 * v);
+        const rr = r * k * Math.cos(v);
+        return [rr * Math.cos(a), rr * Math.sin(a) * 0.8, r * 1.15 * Math.sin(v) * (1 + 0.1 * Math.cos(2 * twist))];
+    };
+    const pos: number[] = [...at(-Math.PI / 2, 0)];
+    for (let i = 1; i < rings; i++) {
+        const v = Math.PI * (i / rings) - Math.PI / 2;
+        for (let j = 0; j < segments; j++) pos.push(...at(v, (2 * Math.PI * j) / segments));
+    }
+    pos.push(...at(Math.PI / 2, 0));
+    const tri: number[] = [];
+    const id = (i: number, j: number): number => 1 + (i - 1) * segments + (j % segments);
+    for (let j = 0; j < segments; j++) tri.push(0, id(1, j + 1), id(1, j));
+    for (let i = 1; i < rings - 1; i++) for (let j = 0; j < segments; j++) tri.push(id(i, j), id(i, j + 1), id(i + 1, j + 1), id(i, j), id(i + 1, j + 1), id(i + 1, j));
+    const last = pos.length / 3 - 1;
+    for (let j = 0; j < segments; j++) tri.push(last, id(rings - 1, j), id(rings - 1, j + 1));
+    return { pos: Float64Array.from(pos), tri: Uint32Array.from(tri) };
+}
+
 export const SAMPLES: { name: string; make: () => TriMesh; parts: number }[] = [
     { name: 'Twisted box', make: () => twistedBox(120, 200), parts: 0 },
     { name: 'Egg', make: () => egg(80), parts: 10 },
+    { name: 'Free-form', make: () => freeForm(90), parts: 12 },
+    { name: 'Lampshade (cone)', make: () => frustum(90, 45, 140), parts: 0 },
     { name: 'Open tube', make: () => tube(60, 150), parts: 0 },
     { name: 'Box', make: () => box(120, 80, 60), parts: 0 },
 ];
