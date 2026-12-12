@@ -69,8 +69,10 @@ name shown on the page comes from one place, `src/core/method.ts`.
    order (built so far in gray, the new part in its color, and the seam
    numbers that join it), and a map of each sheet. Gluing order starts at
    the largest part and adds the part sharing the most glued length with
-   what is built. The views are drawn with a small depth buffer as runs of
-   color, and the Commonplace kernel's paper-model writer (`paperPDF`)
+   what is built. The views show the parts as built, in vectors: each
+   part's triangles merged into one shape per shade and painted back to
+   front, with outlines and folds where nothing hides them (a small depth
+   buffer decides both). The Commonplace kernel's paper-model writer (`paperPDF`)
    writes the pages, in a worker so the page stays live.
 
 The steps are in `src/core/`; the page draws them with a view taken from the
