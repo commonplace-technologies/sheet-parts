@@ -234,7 +234,7 @@ document.addEventListener('keydown', (e) => {
     else if (k === 'f') view.fit(); else if (k === '1') view.setView('top'); else if (k === '2') view.setView('front'); else if (k === '3') view.setView('iso');
 });
 
-function download(name: string, text: string, type: string): void {
+function download(name: string, text: string | Uint8Array<ArrayBuffer>, type: string): void {
     const url = URL.createObjectURL(new Blob([text], { type }));
     const a = document.createElement('a');
     a.href = url; a.download = name; a.click();
@@ -243,6 +243,19 @@ function download(name: string, text: string, type: string): void {
 const baseName = (): string => (meshName.replace(/\.[^.]+$/, '') || 'parts').replace(/[^\w-]+/g, '-');
 $('export-dxf').addEventListener('click', () => {
     if (result) download(`${baseName()}-sheets.dxf`, toDxf(result.drawn, result.sheets, 50), 'application/dxf');
+});
+$('export-book').addEventListener('click', () => {
+    if (!result) return;
+    const button = $<HTMLButtonElement>('export-book');
+    button.disabled = true;
+    say('Drawing the assembly book…');
+    const w = new Worker(new URL('./bookWorker.ts', import.meta.url), { type: 'module' });
+    w.onmessage = (e: MessageEvent<{ pdf?: Uint8Array<ArrayBuffer>; pages?: number; error?: string }>) => {
+        w.terminate(); button.disabled = false;
+        if (e.data.pdf) { download(`${baseName()}-assembly.pdf`, e.data.pdf, 'application/pdf'); say(`Assembly book: ${e.data.pages} pages.`); }
+        else say(`The assembly book failed: ${e.data.error}`);
+    };
+    w.postMessage({ result, title: meshName.replace(/\.[^.]+$/, '') || 'Parts' });
 });
 $('export-svg').addEventListener('click', () => {
     if (!result) return;

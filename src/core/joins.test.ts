@@ -23,8 +23,8 @@ describe('seam labels', () => {
         // Two squares sharing the edge 1-2; part 1 walks it the other way.
         const sq: V2[] = [[0, 0], [1, 0], [1, 1], [0, 1]];
         const runs = glueRuns([{ v: [0, 1, 2, 3], flat: sq }, { v: [2, 1, 4, 5], flat: sq }]);
-        expect(runs[0]).toEqual([{ start: 1, count: 1, label: 1 }]);
-        expect(runs[1]).toEqual([{ start: 0, count: 1, label: 1 }]);
+        expect(runs[0]).toEqual([{ start: 1, count: 1, label: 1, partner: 1 }]);
+        expect(runs[1]).toEqual([{ start: 0, count: 1, label: 1, partner: 0 }]);
         // A net closing on its own sides: 0-1-2 glued to 2-1-0 further along.
         const ring = glueRuns([{ v: [0, 1, 2, 7, 9, 2, 1, 0, 8, 10], flat: Array.from({ length: 10 }, (_, k): V2 => [Math.cos(k), Math.sin(k)]) }]);
         expect(ring[0].map((r) => r.count)).toEqual([2, 2]);
@@ -36,7 +36,7 @@ describe('seam labels', () => {
 
     it('put one label per run, inside the outline, along its side', () => {
         const flat: V2[] = [[0, 0], [40, 0], [80, 0], [80, 30], [0, 30]];
-        const l = seamLabels(flat, [{ start: 0, count: 2, label: 7 }, { start: 2, count: 1, label: 12 }], 4);
+        const l = seamLabels(flat, [{ start: 0, count: 2, label: 7, partner: 1 }, { start: 2, count: 1, label: 12, partner: 2 }], 4);
         expect(l.map((x) => x.text)).toEqual(['7', '12']);
         // Run 7 is the bottom, 0..80: its label sits at the middle, just inside, reading along +x.
         expect(l[0].at[0]).toBeCloseTo(40, 9);
