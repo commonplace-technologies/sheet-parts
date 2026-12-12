@@ -10,6 +10,7 @@ import { developableCharts } from './charts';
 import { developChart, type FlatPiece } from './develop';
 import { foldedNets, type FoldLine } from './nets';
 import { projectTo, type Developable } from './developable';
+import { featureCurves } from './features';
 import { slitStraight } from './slit';
 import { straightenSeams } from './straighten';
 import { fitBorders } from './borders';
@@ -105,20 +106,31 @@ function traceLoops(top: MeshTopology, piece: FlatPiece, pieceOf: Int32Array): {
     return { loops, neighbor };
 }
 
-export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: number; detail: number; flapDepth: number; fold?: number; room?: V2; straighten?: boolean; borders?: boolean; slit?: boolean; minHinge?: number }): Fitted {
-    const charts = developableCharts(top0, sharp, { gap: opts.gap });
+export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: number; detail: number; flapDepth: number; fold?: number; room?: V2; straighten?: boolean; borders?: boolean; slit?: boolean; features?: number; minHinge?: number }): Fitted {
+    // Feature curves: a seam along a valley is wanted, along a ridge half as much. Charts grow up to them and
+    // their borders settle into them.
+    const feat = opts.features ? featureCurves(top0, { scale: 1.25 * opts.gap }) : undefined;
+    const crease = feat && Float64Array.from(feat.edge, (s) => opts.features! * (s < 0 ? -s : 0.5 * s));
+    const seamCost = crease && Float64Array.from(crease, (w) => 1 - w);
+    const charts = developableCharts(top0, sharp, { gap: opts.gap, crease });
+    const curveKey = new Set<number>();
+    if (feat) for (let h = 0; h < feat.edge.length; h++) if (feat.edge[h]) {
+        const a = top0.mesh.tri[h], b = top0.mesh.tri[3 * Math.floor(h / 3) + (h % 3 + 1) % 3];
+        curveKey.add(Math.min(a, b) * top0.nV + Math.max(a, b));
+    }
     // Borders as short as the gap allows, fitted over the whole mesh at once.
     if (opts.borders !== false) {
         const chartRegion = new Int32Array(charts.count);
         for (let t = 0; t < top0.nT; t++) chartRegion[charts.of[t]] = sharp.of[t];
-        charts.of = fitBorders(top0, charts.of, charts.count, (c) => charts.fits[c].surface, { gap: opts.gap, chartRegion, triRegion: sharp.of });
+        charts.of = fitBorders(top0, charts.of, charts.count, (c) => charts.fits[c].surface, { gap: opts.gap, chartRegion, triRegion: sharp.of, seamCost });
     }
     // Seams cut straight through the triangles they cross, where both sides stay within the gap.
     let top = top0;
     if (opts.straighten !== false) {
         const region = new Int32Array(charts.count);
         for (let t = 0; t < top0.nT; t++) region[charts.of[t]] = sharp.of[t];
-        const st = straightenSeams(top0, charts.of, (c) => charts.fits[c].surface, opts.gap, (a, b) => region[a] === region[b]);
+        const st = straightenSeams(top0, charts.of, (c) => charts.fits[c].surface, opts.gap, (a, b) => region[a] === region[b],
+            feat ? (a, b) => curveKey.has(Math.min(a, b) * top0.nV + Math.max(a, b)) : undefined);
         top = st.top; charts.of = st.of;
     }
     // A chart that wraps its axis is slit open along one straight generator.

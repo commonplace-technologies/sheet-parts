@@ -53,7 +53,7 @@ let fitNext = true;
 
 const sliders: [string, (v: number) => string][] = [
     ['sharp', (v) => `${v}°`], ['parts', (v) => (v === 0 ? 'Auto' : String(v))],
-    ['flex', (v) => v.toFixed(2)], ['detail', (v) => v.toFixed(2)], ['flap', (v) => `${v} mm`], ['fitgap', (v) => `${v} mm`],
+    ['flex', (v) => v.toFixed(2)], ['detail', (v) => v.toFixed(2)], ['flap', (v) => `${v} mm`], ['fitgap', (v) => `${v} mm`], ['crease', (v) => (v === 0 ? 'Off' : v.toFixed(1))],
     ['hinge', (v) => (v === 0 ? 'Any' : `${v}%`)],
 ];
 for (const [id, fmt] of sliders) {
@@ -69,6 +69,7 @@ function methodControls(): void {
     for (const id of ['parts', 'autosplit', 'flex']) $<HTMLInputElement>(id).disabled = fitted;
     $('fitgap-field').hidden = !fitted;
     $('fold-field').hidden = !fitted;
+    $('crease-field').hidden = !fitted;
     $('hinge-field').hidden = !fitted || !$<HTMLInputElement>('fold').checked;
 }
 $('method').addEventListener('change', () => { methodControls(); schedule(); });
@@ -91,6 +92,7 @@ function params(): Params {
         autoSplit: $<HTMLInputElement>('autosplit').checked,
         method: $<HTMLSelectElement>('method').value === 'lamina' ? 'lamina' : 'fitted',
         fitGap: Number($<HTMLInputElement>('fitgap').value),
+        fitFeatures: Number($<HTMLInputElement>('crease').value),
         fitFold: $<HTMLInputElement>('fold').checked ? 0.5 : 0,
         fitHinge: Number($<HTMLInputElement>('hinge').value) / 100,
     };

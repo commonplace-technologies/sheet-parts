@@ -113,7 +113,7 @@ const load = (file) => {
 };
 for (const m of models) {
     const model = load(path.join(dir, `${m}.mesh.bin`));
-    for (const method of ['lamina', 'fitted']) {
+    for (const method of (process.env.RENDER_METHODS ?? 'lamina,fitted').split(',')) {
         if (!existsSync(path.join(dir, `${m}-${method}.col.bin`))) continue;
         // A run's colors and edges number the triangles of the mesh its parts were cut from.
         const own = path.join(dir, `${m}-${method}.top.bin`);

@@ -39,6 +39,11 @@ export interface ChartOptions {
     smoothPasses?: number;
     /** Passes of the dissolve step. Default 4; 0 skips it. */
     dissolvePasses?: number;
+    /**
+     * Per half-edge, 0 to 1: how much a seam is wanted there (a feature curve, `features.ts`). Seeds do not
+     * cross such edges, and two clusters whose shared border follows them merge after every other pair.
+     */
+    crease?: Float64Array;
 }
 
 /** A min-heap of [cost, a, b, stamp]. */
@@ -89,6 +94,7 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
         for (let qi = 0; qi < queue.length && size < seedSize; qi++) {
             for (const u of neighborsOf(queue[qi])) {
                 if (of[u] >= 0 || sharp.of[u] !== sharp.of[s] || size >= seedSize || facing(u, s) < 0.5) continue;
+                if (opts.crease && [0, 1, 2].some((k) => Math.floor(top.twin[3 * queue[qi] + k] / 3) === u && opts.crease![3 * queue[qi] + k] > 0.3)) continue;
                 of[u] = count; queue.push(u); size++;
             }
         }
@@ -148,9 +154,23 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
     const heap = new Heap();
     // Offers use the quick least-squares fit; a pair just over the gap is queued
     // behind every pair within it and gets the slower minimax fit only if popped.
+    // The share of a pair's shared border that is wanted as a seam, length-weighted.
+    const creaseShare = (a: number, b: number): number => {
+        if (!opts.crease) return 0;
+        const [x, y] = tris[a].length < tris[b].length ? [a, b] : [b, a];
+        let want = 0, all = 0;
+        for (const t of tris[x]) for (let k = 0; k < 3; k++) {
+            const tw = top.twin[3 * t + k];
+            if (tw < 0 || of[Math.floor(tw / 3)] !== y) continue;
+            const p = vtx(m, m.tri[3 * t + k]), q = vtx(m, m.tri[3 * t + (k + 1) % 3]);
+            const l = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+            all += l; want += l * opts.crease[3 * t + k];
+        }
+        return all > 0 ? want / all : 0;
+    };
     const offer = (a: number, b: number): void => {
         const g = fitChart(tris[a].concat(tris[b]), false).gap;
-        if (g <= 2 * opts.gap) heap.push([g, a, b, stamp[a] * 1e6 + stamp[b]]);
+        if (g <= 2 * opts.gap) heap.push([g + 2 * opts.gap * creaseShare(a, b), a, b, stamp[a] * 1e6 + stamp[b]]);
     };
     for (let a = 0; a < count; a++) if (alive[a]) for (const b of near[a]) if (a < b && alive[b]) offer(a, b);
     while (heap.size) {

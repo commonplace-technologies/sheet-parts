@@ -6,7 +6,8 @@
  * short as they can be, every triangle still within the gap of its chart's
  * surface: a Potts labelling, solved by alpha-expansion (Boykov, Veksler and
  * Zabih 2001) with a max-flow per move, each pair of neighbors that differ
- * costing the length of the edge they share.
+ * costing the length of the edge they share (less along a feature curve,
+ * `features.ts`, so a border can settle into a crease).
  *
  * A triangle may take a chart only when all three corners lie within the gap
  * of its surface, it is in the chart's sharp region, and it faces the way the
@@ -31,6 +32,8 @@ export interface BorderOptions {
      * lies `d` from it on average, so a border settles where the two surfaces cross, where their flat images agree.
      */
     fit?: number;
+    /** Per half-edge factor on a seam's cost there (1 by default): below 1 along feature curves, so borders follow them. */
+    seamCost?: Float64Array;
 }
 
 /** New chart labels for `of`, borders shortened; `of` is left as it was. */
@@ -42,7 +45,7 @@ export function fitBorders(top: MeshTopology, of: Int32Array, count: number, sur
     const edgeLen = new Float64Array(3 * nT);
     for (let t = 0; t < nT; t++) for (let k = 0; k < 3; k++) {
         const a = P(m.tri[3 * t + k]), b = P(m.tri[3 * t + (k + 1) % 3]);
-        edgeLen[3 * t + k] = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+        edgeLen[3 * t + k] = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * (opts.seamCost?.[3 * t + k] ?? 1);
     }
     const nb = (t: number, k: number): number => { const tw = top.twin[3 * t + k]; return tw < 0 ? -1 : Math.floor(tw / 3); };
     const normal = Array.from({ length: nT }, (_, t) => triNormal(top, t));
