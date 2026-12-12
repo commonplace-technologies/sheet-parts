@@ -94,6 +94,12 @@ export interface PartResult {
     glue?: GlueLoop[];
 }
 
+export interface Join {
+    label: number;
+    parts: [number, number];
+    length: number;
+}
+
 export interface Result {
     /** The mesh the regions are made of (the fitted method splits triangles where it cuts seams straight). */
     top: MeshTopology;
@@ -109,6 +115,8 @@ export interface Result {
     drawn: SheetPart[];
     /** Which entry of `parts` each drawn part is. */
     drawnPart: number[];
+    /** Every glued seam: its number, the two drawn parts it joins (the same twice inside a part) and its length, mm. */
+    joins: Join[];
     diagonal: number;
     timeMs: number;
 }
@@ -209,12 +217,23 @@ export function run(input: TriMesh, p: Params): Result {
         v: parts[i].outline.points.map((q) => q.v), flat: parts[i].flat!,
         self: parts[i].outline.points.map((q) => q.seam >= 0 && outlines.seams[q.seam].regions[0] === outlines.seams[q.seam].regions[1]),
     }]);
-    const runs = glueRuns(loops.flat());
+    const all = loops.flat(), runs = glueRuns(all);
+    const partOfLoop = loops.flatMap((ls, k) => ls.map(() => k));
+    const joins = new Map<number, Join>();
     let at = 0;
     drawn.forEach((d, k) => {
         d.seamLabels = loops[k].flatMap((l, h) => seamLabels(l.flat, runs[at++], Math.min(5, 0.6 * d.labelHeight), h > 0));
     });
+    runs.forEach((list, li) => {
+        const f = all[li].flat, n = f.length;
+        for (const r of list) {
+            if (joins.has(r.label)) continue;
+            let length = 0;
+            for (let j = 0; j < r.count; j++) { const a = f[(r.start + j) % n], b = f[(r.start + j + 1) % n]; length += Math.hypot(b[0] - a[0], b[1] - a[1]); }
+            joins.set(r.label, { label: r.label, parts: [partOfLoop[li], partOfLoop[r.partner]], length });
+        }
+    });
     const sheets = packSheets(drawn.map((d) => d.cut), p.sheetW, p.sheetH, p.margin, p.gap);
-    return { top: tp, model: top, regions, regionColor, outlines, parts, sheets, drawn, drawnPart, diagonal: diag, timeMs: performance.now() - t0 };
+    return { top: tp, model: top, regions, regionColor, outlines, parts, sheets, drawn, drawnPart, joins: [...joins.values()].sort((a, b) => a.label - b.label), diagonal: diag, timeMs: performance.now() - t0 };
     }
 }

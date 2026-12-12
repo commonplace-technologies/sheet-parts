@@ -63,6 +63,16 @@ name shown on the page comes from one place, `src/core/method.ts`.
    the same number. A run of edges that glue to one run of another part
    shares one number; inside a folded net a number never wraps a corner.
 
+8. **Assembly book.** *Assembly book (PDF)* writes the pages a builder
+   follows (`src/core/book.ts`): a cover with the totals and the model
+   drawn with its part numbers, six views, one step per part in gluing
+   order (built so far in gray, the new part in its color, and the seam
+   numbers that join it), and a map of each sheet. Gluing order starts at
+   the largest part and adds the part sharing the most glued length with
+   what is built. The views are drawn with a small depth buffer as runs of
+   color, and the Commonplace kernel's paper-model writer (`paperPDF`)
+   writes the pages, in a worker so the page stays live.
+
 The steps are in `src/core/`; the page draws them with a view taken from the
 Commonplace kernel's testbed (`src/view/`), in the house style vendored
 verbatim in `vendor/design-system/`. `src/core/sheetParts.test.ts` checks the dynamic program against
@@ -83,8 +93,8 @@ Marc Levoy, 1994). Both copies come from
 
 ## Not yet
 
-Material thickness insets, joins other than glue flaps, an assembly book in
-PDF, and cut lines drawn by hand on the model.
+Material thickness insets, joins other than glue flaps, and cut lines drawn
+by hand on the model.
 
 ## References
 

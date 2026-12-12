@@ -120,6 +120,8 @@ export interface GlueRun {
     count: number;
     /** The number both runs of the pair carry, from 1. */
     label: number;
+    /** The loop (index into `glueRuns`' input) the run glues to; its own loop for a part glued to itself. */
+    partner: number;
 }
 
 /** One loop of a part's outline for pairing: model vertex ids in order, the flat points, and per side whether it glues to the same part. */
@@ -189,7 +191,7 @@ export function glueRuns(loops: GlueLoop[], maxTurn = Math.PI / 4): GlueRun[][] 
             while (k + m < n && continues(p, (start + k + m - 1) % n)) m++;
             k += m;
             if (!partner(p, i0)) continue;
-            const run: GlueRun = { start: i0, count: m, label: 0 };
+            const run: GlueRun = { start: i0, count: m, label: 0, partner: partner(p, i0)![0] };
             list.push(run);
             for (let j = 0; j < m; j++) at.set(String((i0 + j) % n), run);
         }
