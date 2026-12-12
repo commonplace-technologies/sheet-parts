@@ -17,6 +17,8 @@ import type { Result } from './pipeline';
 import type { V2 } from './vec';
 import { toSheet } from './layout';
 import { partsDrawing } from '../draw';
+import type { SheetMaterial } from './materials';
+import { totals } from './totals';
 
 export interface BookLine { layer: 'cut' | 'score' | 'valley' | 'mountain' | 'guide'; points: V2[] }
 export interface BookText { kind: 'part' | 'edge-id' | 'page'; text: string; at: V2; size: number; angle: number }
@@ -33,6 +35,8 @@ export interface BookOptions {
     resolution?: number;
     /** Bends smaller than this are not drawn, degrees (as on the page). */
     minFoldDeg?: number;
+    /** What the parts are cut from, for the cover's totals and bend check. */
+    material?: SheetMaterial;
 }
 
 /** One step of the build: the part to add, the seams that join it to what is built, and those that close it on itself. */
@@ -93,7 +97,7 @@ export function viewFrom(azimuth: number, elevation: number): V3 {
 }
 
 interface SceneLine { part: number; kind: 'cut' | 'valley' | 'mountain'; pts: V3[] }
-interface Scene { tris: Float64Array; partOf: Int32Array; color: string[]; lines: SceneLine[] }
+interface Scene { tris: Float64Array; partOf: Int32Array; color: string[]; lines: SceneLine[]; /** Each drawn part's number, as on the sheets. */ label: string[] }
 
 /**
  * The parts as they will build (the page's Parts view, `partsDrawing`):
@@ -120,7 +124,7 @@ function scene(r: Result, colors: string[], minFoldDeg: number): Scene {
         for (let v = d.edgeStarts[e]; v < d.edgeStarts[e + 1]; v++) pts.push([d.edgePoints[3 * v], d.edgePoints[3 * v + 1], d.edgePoints[3 * v + 2]]);
         lines.push({ part: k, kind: d.edgeKinds[e] === 2 ? 'valley' : d.edgeKinds[e] === 3 ? 'mountain' : 'cut', pts });
     });
-    return { tris: Float64Array.from(list), partOf: Int32Array.from(partOf), color: r.drawnPart.map((pi) => colors[r.regionColor[r.parts[pi].region] % colors.length]), lines };
+    return { tris: Float64Array.from(list), partOf: Int32Array.from(partOf), color: r.drawnPart.map((pi) => colors[r.regionColor[r.parts[pi].region] % colors.length]), lines, label: r.drawn.map((d) => d.label) };
 }
 
 /** Per drawn part: drawn in its color, in gray (built), or left out. */
@@ -328,7 +332,7 @@ function drawRaster(ra: Raster, s: Scene, show: Show[], box: [number, number, nu
             const d = (k % ra.w - mx) ** 2 + (Math.floor(k / ra.w) - my) ** 2;
             if (d < bd) { bd = d; best = k; }
         }
-        page.texts.push({ kind: 'part', text: String(p + 1), at: [ox + ((best % ra.w) + 0.5) * cell, oy + (Math.floor(best / ra.w) + 0.5) * cell], size: labelSize, angle: 0 });
+        page.texts.push({ kind: 'part', text: s.label[p], at: [ox + ((best % ra.w) + 0.5) * cell, oy + (Math.floor(best / ra.w) + 0.5) * cell], size: labelSize, angle: 0 });
     }
 }
 
@@ -354,7 +358,6 @@ export function assemblyBook(r: Result, title: string, opts: BookOptions = {}): 
     const text = (p: BookPage, t: string, x: number, y: number, size: number, kind: BookText['kind'] = 'edge-id'): void => { p.texts.push({ kind, text: t, at: [x, y], size, angle: 0 }); };
     const all: Show[] = Array(n).fill('color');
     const steps = buildOrder(r);
-    const glued = r.joins.reduce((a, j) => a + j.length, 0);
 
     // Cover.
     const cover = page();
@@ -363,10 +366,11 @@ export function assemblyBook(r: Result, title: string, opts: BookOptions = {}): 
     const big = raster(s, all, unit(viewFrom(-60, 30)), res);
     drawRaster(big, s, all, [M, 70, W - 2 * M, H - 2 * M - 95], cover, true, 3.6);
     const sheets = r.sheets;
+    const t = totals(r, opts.material), m = opts.material;
     [
-        `${n} parts on ${sheets.count} sheet${sheets.count === 1 ? '' : 's'} of ${Math.round(sheets.width)} x ${Math.round(sheets.height)} mm`,
-        `${r.joins.length} seams to glue, ${(glued / 1000).toFixed(2)} m in all · ${steps.length} steps`,
-        'Every glued edge carries a seam number; the edge it meets carries the same one.',
+        `${n} parts on ${sheets.count} sheet${sheets.count === 1 ? '' : 's'} of ${Math.round(sheets.width)} x ${Math.round(sheets.height)} mm${m ? ` · ${m.name.split(',')[0]}` : ''} · parts use ${(100 * t.use).toFixed(0)}% of the stock`,
+        `${r.joins.length} seams to glue, ${t.glue.toFixed(2)} m · cut ${t.cut.toFixed(2)} m · score ${t.score.toFixed(2)} m · fold ${t.fold.toFixed(2)} m · ${steps.length} steps`,
+        t.tooTight.length ? `Bends tighter than the material takes (${t.minRadius!.toFixed(0)} mm): parts ${t.tooTight.map((x) => s.label[x.part]).join(', ')}` : 'Every glued edge carries a seam number; the edge it meets carries the same one.',
         'Lines: cut solid · flap base and score dotted · valley fold dashed · mountain fold dash-dot',
     ].forEach((l, i) => text(cover, l, W / 2, 56 - 7 * i, 3.6));
     const legendY = 22, legend: [BookLine['layer'], string][] = [['cut', 'Cut'], ['score', 'Score'], ['valley', 'Valley'], ['mountain', 'Mountain']];
@@ -405,11 +409,11 @@ export function assemblyBook(r: Result, title: string, opts: BookOptions = {}): 
         for (let k = 0; k < ra.id.length; k++) if (ra.id[k] === st.part && !ra.back[k]) { sx += k % ra.w; sy += Math.floor(k / ra.w); c++; }
         if (c) {
             const cell = Math.min((cw - 4) / ra.w, (ch - 26) / ra.h), ox = cx + 2 + (cw - 4 - cell * ra.w) / 2, oy = cy + 22 + (ch - 26 - cell * ra.h) / 2;
-            text(p, String(st.part + 1), ox + (sx / c + 0.5) * cell, oy + (sy / c + 0.5) * cell, 4, 'part');
+            text(p, s.label[st.part], ox + (sx / c + 0.5) * cell, oy + (sy / c + 0.5) * cell, 4, 'part');
         }
-        text(p, `${i + 1}. ${i === 0 ? 'Start with' : 'Add'} part ${st.part + 1}`, cx + cw / 2, cy + 17, 3.8, 'part');
+        text(p, `${i + 1}. ${i === 0 ? 'Start with' : 'Add'} part ${s.label[st.part]}`, cx + cw / 2, cy + 17, 3.8, 'part');
         const said = [
-            ...st.joins.map((j) => `seam ${j.label} to part ${j.to + 1}`),
+            ...st.joins.map((j) => `seam ${j.label} to part ${s.label[j.to]}`),
             ...st.closes.map((l) => `close seam ${l}`),
         ];
         const lines = wrap(said.length ? said : ['nothing to glue yet'], 48);
@@ -427,9 +431,9 @@ export function assemblyBook(r: Result, title: string, opts: BookOptions = {}): 
         for (const pl of sheets.placed.filter((q) => q.sheet === sh)) {
             const d = r.drawn[pl.part];
             const ring = d.cut.map((q) => at(toSheet(q, pl)));
-            p.fills.push({ faceId: `part ${pl.part + 1}`, rings: [ring], color: s.color[pl.part] });
+            p.fills.push({ faceId: `part ${s.label[pl.part]}`, rings: [ring], color: s.color[pl.part] });
             p.lines.push({ layer: 'cut', points: [...ring, ring[0]] });
-            text(p, String(pl.part + 1), ...at(toSheet(d.labelAt, pl)), Math.max(2.5, Math.min(6, d.labelHeight * k * 1.4)), 'part');
+            text(p, s.label[pl.part], ...at(toSheet(d.labelAt, pl)), Math.max(2.5, Math.min(6, d.labelHeight * k * 1.4)), 'part');
         }
     }
     for (const p of pages) text(p, `${p.index + 1} / ${pages.length}`, W / 2, M / 2, 2.6, 'page');

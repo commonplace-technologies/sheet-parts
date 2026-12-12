@@ -2,7 +2,8 @@
 
 Turns a triangle mesh into flat parts you can cut from sheet stock and bend
 back into the shape. Open an OBJ or STL file (or pick a sample; set *Up* to Y for
-Y-up files such as most scans), and the page
+Y-up files such as most scans, and *Units* to what one unit in the file
+is), set its size by typing any one side (the others follow), and the page
 splits the model into regions, finds a bendable sheet that spans each
 region's outline, lays each sheet flat, adds glue flaps, packs the parts onto
 sheets, and writes a DXF file for a cutter.
@@ -74,6 +75,18 @@ name shown on the page comes from one place, `src/core/method.ts`.
    front, with outlines and folds where nothing hides them (a small depth
    buffer decides both). The Commonplace kernel's paper-model writer (`paperPDF`)
    writes the pages, in a worker so the page stays live.
+
+9. **Material and totals.** *Material* picks what the parts are cut from
+   (`src/core/materials.ts`, in the shape of the Commonplace kernel's
+   material library): it sets the sheet, keeps parts two kerfs apart, and
+   flags any fitted part that bends tighter than the material takes (the
+   stricter of its along- and across-grain radii, since packing turns
+   parts; a cone's radius is read where it is tightest). The aluminum and
+   plywood entries are the kernel's; the card, chipboard and polypropylene
+   radii are starting values to check with a test strip. Above the parts
+   table: sheets, the share of stock the parts use, and the length to cut,
+   score, fold and glue (`src/core/totals.ts`); the book's cover repeats
+   them.
 
 The steps are in `src/core/`; the page draws them with a view taken from the
 Commonplace kernel's testbed (`src/view/`), in the house style vendored

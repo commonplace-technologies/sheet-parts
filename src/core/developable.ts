@@ -95,6 +95,21 @@ export function distanceTo(s: Developable, p: V3): number {
     return h * ca + rho * sa >= 0 ? Math.abs(rho * ca - h * sa) : Math.hypot(h, rho);
 }
 
+/**
+ * The radius the sheet bends to at `p` (on or near the surface), across its
+ * rulings: infinite on a plane, the radius on a cylinder, and on a cone the
+ * distance from the apex along the generator times the tangent of the half
+ * angle (the curvature radius of the cone's circle there).
+ */
+export function bendRadiusAt(s: Developable, p: V3): number {
+    if (s.kind === 'plane') return Infinity;
+    if (s.kind === 'cylinder') return s.radius;
+    const d: V3 = [p[0] - s.apex[0], p[1] - s.apex[1], p[2] - s.apex[2]];
+    const along = Math.abs(d[0] * s.axis[0] + d[1] * s.axis[1] + d[2] * s.axis[2]);
+    // Distance along the generator is along the axis over cos(half angle).
+    return (along / Math.cos(s.halfAngle)) * Math.tan(s.halfAngle);
+}
+
 /** The unit normal of a developable at (near) p: the gradient of its distance. */
 export function normalAt(s: Developable, p: V3): V3 {
     if (s.kind === 'plane') return s.normal;
