@@ -1,0 +1,32 @@
+Sheet Parts
+Copyright 2026 Commonplace Technologies LLC
+
+This product is licensed under the Apache License, Version 2.0 (LICENSE).
+
+Prior work
+----------
+The method follows Lamina, a program by Paul Haeberli (2004), and the method
+described in his US patent 6,819,966 B1 (granted 2004), which has
+expired. No code
+from Lamina is used here: Sheet Parts is written from the published
+description and the papers listed in README.md.
+
+Included works
+--------------
+- src/view/: a view taken from the testbed of the Commonplace kernel
+  (https://github.com/commonplace-technologies/kernel), Copyright
+  Commonplace Technologies LLC, under the Apache License, Version 2.0.
+- vendor/design-system/: the Commonplace design system's tokens, component
+  classes and display styles, copied verbatim (see its README.md).
+- vendor/design-system/fonts/: Commonplace Gothic, a modified version of
+  Routed Gothic, under the SIL Open Font License 1.1
+  (vendor/design-system/fonts/OFL.txt).
+- src/models/teapot.obj: the Utah teapot, Martin Newell, 1975.
+- src/models/stanford-bunny.obj: the Stanford bunny, Stanford 3D Scanning
+  Repository (Greg Turk and Marc Levoy, 1994). Both model copies come from
+  https://github.com/alecjacobson/common-3d-test-models.
+
+Dependencies
+------------
+- three.js, Copyright 2010-2025 three.js authors, MIT License.
+- @commonplace-technologies/kernel, Apache License, Version 2.0.
