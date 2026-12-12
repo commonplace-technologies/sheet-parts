@@ -27,7 +27,7 @@ export interface Straightened { top: MeshTopology; of: Int32Array; runs: number;
  * `keep(a, b)`: false where charts a and b meet along an edge that must stay (a sharp edge).
  */
 export function straightenSeams(top: MeshTopology, of: Int32Array, surface: (c: number) => Developable, gap: number,
-    keep: (a: number, b: number) => boolean): Straightened {
+    keep: (a: number, b: number) => boolean, onCurve?: (a: number, b: number) => boolean): Straightened {
     const m = top.mesh, nV = top.nV, nT = top.nT;
     // Triangles about each vertex.
     const start = new Int32Array(nV + 1);
@@ -104,8 +104,15 @@ export function straightenSeams(top: MeshTopology, of: Int32Array, surface: (c: 
     // Where two charts overlap within the gap, their seam may go anywhere in the band of vertices
     // near both surfaces: it goes by the shortest path through that band, between the same ends.
     const onPath = new Uint8Array(nV);
-    const paths = chains.map((ch) => {
-        if (!keep(ch.A, ch.B)) return ch.verts;
+    // A border that mostly follows a feature curve (`features.ts`) stays where it is.
+    const onFeature = chains.map((ch) => {
+        if (!onCurve) return false;
+        let on = 0, all = 0;
+        for (let i = 1; i < ch.verts.length; i++) { const l = dist(P(ch.verts[i - 1]), P(ch.verts[i])); all += l; if (onCurve(ch.verts[i - 1], ch.verts[i])) on += l; }
+        return on >= 0.5 * all;
+    });
+    const paths = chains.map((ch, c) => {
+        if (!keep(ch.A, ch.B) || onFeature[c]) return ch.verts;
         const p = ch.verts[0], q = ch.verts[ch.verts.length - 1];
         const ok = (v: number): boolean => {
             if (v === p || v === q) return true;
@@ -143,7 +150,7 @@ export function straightenSeams(top: MeshTopology, of: Int32Array, surface: (c: 
     const runsOf = (c: number, i: number, j: number, force = false): Run[] => {
         const ch = chains[c], vs = paths[c];
         const edges = (): Run[] => [{ A: ch.A, B: ch.B, cross: [], along: vs.slice(i, j).map((v, k): [number, number] => [v, vs[i + k + 1]]), chain: c, i, j }];
-        if (j <= i + 1) return edges();
+        if (j <= i + 1 || onFeature[c]) return edges();
         const a = P(vs[i]), d = sub(P(vs[j]), a), dl = Math.hypot(...d);
         let worst = -1, wi = -1, inside = true;
         for (let k = i + 1; k < j; k++) {
