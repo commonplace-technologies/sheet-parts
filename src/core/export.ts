@@ -2,9 +2,11 @@
  * Writes the sheets out: a DXF (release 12 ASCII, POLYLINE and TEXT
  * entities, which every cutter's software reads) and an SVG per sheet.
  * Layers: CUT (the cut path), SCORE (flap bases), VALLEY and MOUNTAIN
- * (bend lines), TEXT (part numbers), SHEET (the stock's outline).
+ * (bend lines), TEXT (part numbers), SEAM (seam numbers along each glued
+ * side, the same number on both parts), SHEET (the stock's outline).
  */
-import type { Sheets } from './layout';
+import type { SeamLabel } from './joins';
+import type { Placed, Sheets } from './layout';
 import { toSheet } from './layout';
 import type { V2 } from './vec';
 
@@ -20,9 +22,19 @@ export interface SheetPart {
     color?: number;
     labelAt: V2;
     labelHeight: number;
+    /** Seam numbers beside the sides to glue; the same number is on the matching side of the other part. */
+    seamLabels?: SeamLabel[];
 }
 
-const LAYERS: [string, number][] = [['CUT', 7], ['SCORE', 5], ['VALLEY', 3], ['MOUNTAIN', 1], ['TEXT', 2], ['SHEET', 8]];
+/** A seam label's direction on the sheet, degrees, turned so the text never reads upside down. */
+function sheetAngle(l: SeamLabel, pl: Placed): number {
+    let a = ((l.angle + pl.angle) * 180) / Math.PI;
+    a = ((a % 360) + 360) % 360;
+    if (a > 90 && a <= 270) a -= 180;
+    return a > 180 ? a - 360 : a;
+}
+
+const LAYERS: [string, number][] = [['CUT', 7], ['SCORE', 5], ['VALLEY', 3], ['MOUNTAIN', 1], ['TEXT', 2], ['SEAM', 4], ['SHEET', 8]];
 const f = (x: number): string => (Math.abs(x) < 1e-12 ? '0' : x.toFixed(6));
 
 export function toDxf(parts: SheetPart[], sheets: Sheets, gapBetweenSheets: number): string {
@@ -54,6 +66,11 @@ export function toDxf(parts: SheetPart[], sheets: Sheets, gapBetweenSheets: numb
         const at = t(part.labelAt);
         g(0, 'TEXT'); g(8, 'TEXT'); g(10, f(at[0] + dx)); g(20, f(at[1])); g(40, f(part.labelHeight)); g(1, part.label);
         g(72, 1); g(73, 2); g(11, f(at[0] + dx)); g(21, f(at[1]));
+        for (const l of part.seamLabels ?? []) {
+            const q = t(l.at);
+            g(0, 'TEXT'); g(8, 'SEAM'); g(10, f(q[0] + dx)); g(20, f(q[1])); g(40, f(l.height)); g(1, l.text);
+            g(50, f(sheetAngle(l, pl))); g(72, 1); g(73, 2); g(11, f(q[0] + dx)); g(21, f(q[1]));
+        }
     }
     g(0, 'ENDSEC'); g(0, 'EOF');
     return out.join('\r\n') + '\r\n';
@@ -65,8 +82,8 @@ export function sheetSvg(parts: SheetPart[], sheets: Sheets, sheet: number, forE
     const y = (v: number): number => H - v;
     const pen = Math.max(W, H) / 900;
     const style = forExport
-        ? { cut: '#000', score: '#1f5fbf', valley: '#2f8f3f', mountain: '#c0392b', text: '#000', sheet: '#999' }
-        : { cut: 'var(--sp-cut)', score: 'var(--sp-score)', valley: 'var(--sp-valley)', mountain: 'var(--sp-mountain)', text: 'var(--sp-cut)', sheet: 'var(--sp-sheet)' };
+        ? { cut: '#000', score: '#1f5fbf', valley: '#2f8f3f', mountain: '#c0392b', text: '#000', seam: '#555', sheet: '#999' }
+        : { cut: 'var(--sp-cut)', score: 'var(--sp-score)', valley: 'var(--sp-valley)', mountain: 'var(--sp-mountain)', text: 'var(--sp-cut)', seam: 'var(--sp-score)', sheet: 'var(--sp-sheet)' };
     const parts2: string[] = [];
     parts2.push(`<rect x="0" y="0" width="${f(W)}" height="${f(H)}" fill="${forExport ? 'none' : 'var(--sp-paper)'}" stroke="${style.sheet}" stroke-width="${f(pen)}"/>`);
     for (const pl of sheets.placed.filter((p) => p.sheet === sheet)) {
@@ -81,7 +98,12 @@ export function sheetSvg(parts: SheetPart[], sheets: Sheets, sheet: number, forE
         // Yoshizawa–Randlett: a mountain fold is dash-dot-dot, a valley fold dashed.
         for (const [a, b] of part.mountain) parts2.push(line(a, b, style.mountain, `${f(pen * 6)} ${f(pen * 2)} ${f(pen)} ${f(pen * 2)} ${f(pen)} ${f(pen * 2)}`));
         const at = toSheet(part.labelAt, pl);
-        parts2.push(`<text x="${f(at[0])}" y="${f(y(at[1]))}" font-size="${f(part.labelHeight)}" text-anchor="middle" dominant-baseline="middle" fill="${style.text}" font-family="Commonplace Gothic, sans-serif">${part.label}</text></g>`);
+        parts2.push(`<text x="${f(at[0])}" y="${f(y(at[1]))}" font-size="${f(part.labelHeight)}" text-anchor="middle" dominant-baseline="middle" fill="${style.text}" font-family="Commonplace Gothic, sans-serif">${part.label}</text>`);
+        for (const l of part.seamLabels ?? []) {
+            const q = toSheet(l.at, pl);
+            parts2.push(`<text x="${f(q[0])}" y="${f(y(q[1]))}" transform="rotate(${f(-sheetAngle(l, pl))} ${f(q[0])} ${f(y(q[1]))})" font-size="${f(l.height)}" text-anchor="middle" dominant-baseline="middle" fill="${style.seam}" font-family="Commonplace Gothic, sans-serif" font-style="italic" class="seam-label">${l.text}</text>`);
+        }
+        parts2.push('</g>');
     }
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${f(-pen * 2)} ${f(-pen * 2)} ${f(W + pen * 4)} ${f(H + pen * 4)}" preserveAspectRatio="xMidYMid meet">${parts2.join('')}</svg>`;
 }
