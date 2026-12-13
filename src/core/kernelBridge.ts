@@ -14,7 +14,7 @@
  * Lengths go to the kernel in meters (its paper output reads 1 unit as
  * 1 m) and come back in model units.
  */
-import { loadKernel, loadMesh, unfold } from '@commonplace-technologies/kernel';
+import { kernelTessellation, loadKernel, loadMesh, unfold } from '@commonplace-technologies/kernel';
 import type { Developable } from './developable';
 import { cross, dot, sub, unit, type V2, type V3 } from './vec';
 
@@ -26,6 +26,8 @@ export interface KernelPiece {
     exact: boolean;
     /** How many faces the part went to the kernel as (strips of a part that turns past half a turn). */
     strips: number;
+    /** The kernel's triangles of the face, model units, when asked for. */
+    tris?: Float32Array;
 }
 
 export type KernelResult = { ok: true; piece: KernelPiece } | { ok: false; reason: string };
@@ -40,20 +42,22 @@ export function kernelReady(): Promise<void> {
 type P3 = [number, number, number];
 const FORMAT_VERSION = '2026-05-06';
 
-/** A one-face mesh document: `pts` the loop's corners, `curve(i)` the edge from corner i to i + 1. */
-function oneFace(pts: P3[], surface: object, curve: (i: number) => object | undefined): object {
-    const n = pts.length;
-    const vertices = pts.map((position, i) => ({ id: `v${i}`, position, halfEdge: `h${i}` }));
-    const halfEdges: object[] = [];
-    for (let i = 0; i < n; i++) {
-        const j = (i + 1) % n, c = curve(i);
-        // h·i runs v·i → v·j in the face; t·i, its twin, runs back with no face.
-        halfEdges.push({ id: `h${i}`, vertex: `v${j}`, twin: `t${i}`, next: `h${j}`, prev: `h${(i + n - 1) % n}`, face: 'f', ...(c ? { curve: c } : {}) });
-        halfEdges.push({ id: `t${i}`, vertex: `v${i}`, twin: `h${i}`, next: `t${(i + n - 1) % n}`, prev: `t${j}`, ...(c ? { curve: c } : {}) });
-    }
+/** A one-face mesh document: `loops[0]` the outer loop's corners, the rest holes; `curve(l, i)` the edge from corner i to i + 1 of loop l. */
+function oneFace(loops: P3[][], surface: object, curve: (l: number, i: number) => object | undefined): object {
+    const vertices: object[] = [], halfEdges: object[] = [];
+    loops.forEach((pts, l) => {
+        const n = pts.length, v = (i: number) => `v${l}_${i}`, h = (i: number) => `h${l}_${i}`, t = (i: number) => `t${l}_${i}`;
+        pts.forEach((position, i) => vertices.push({ id: v(i), position, halfEdge: h(i) }));
+        for (let i = 0; i < n; i++) {
+            const j = (i + 1) % n, c = curve(l, i);
+            // h runs v·i → v·j in the face; t, its twin, runs back with no face.
+            halfEdges.push({ id: h(i), vertex: v(j), twin: t(i), next: h(j), prev: h((i + n - 1) % n), face: 'f', ...(c ? { curve: c } : {}) });
+            halfEdges.push({ id: t(i), vertex: v(i), twin: h(i), next: t((i + n - 1) % n), prev: t(j), ...(c ? { curve: c } : {}) });
+        }
+    });
     return {
         format: 'commonplace-kernel-mesh', formatVersion: FORMAT_VERSION,
-        mesh: { vertices, halfEdges, faces: [{ id: 'f', outerLoop: 'h0', innerLoops: [], surface }] },
+        mesh: { vertices, halfEdges, faces: [{ id: 'f', outerLoop: 'h0_0', innerLoops: loops.slice(1).map((_, l) => `h${l + 1}_0`), surface }] },
     };
 }
 
@@ -66,15 +70,18 @@ const area = (l: V2[]): number => { let a = 0; for (let i = 0; i < l.length; i++
  * from the flat outline, so the kernel's face is the piece sheet-parts
  * developed, seams and all, whatever way the outline turns about the axis.
  */
-export function partDocument(loop: V3[], flat: V2[], s: Developable, metersPerUnit: number): { docs: object[] } | { reason: string } {
+export function partDocument(loop: V3[], flat: V2[], s: Developable, metersPerUnit: number, holes: V3[][] = []): { docs: object[] } | { reason: string } {
     const k = metersPerUnit;
     if (loop.length < 3) return { reason: 'its outline has fewer than three corners' };
     if (s.kind === 'plane') {
         const u = unit(cross(s.normal, Math.abs(s.normal[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])), v = cross(s.normal, u);
-        let pts = loop.map((p): V3 => { const e = dot(p, s.normal) - s.d; return [p[0] - e * s.normal[0], p[1] - e * s.normal[1], p[2] - e * s.normal[2]]; });
-        // Counterclockwise about the plane's normal.
-        if (area(pts.map((p): V2 => [dot(p, u), dot(p, v)])) < 0) pts = pts.reverse();
-        return { docs: [oneFace(pts.map((p): P3 => [p[0] * k, p[1] * k, p[2] * k]), { kind: 'planar' }, () => undefined)] };
+        const onPlane = (l: V3[]): V3[] => l.map((p): V3 => { const e = dot(p, s.normal) - s.d; return [p[0] - e * s.normal[0], p[1] - e * s.normal[1], p[2] - e * s.normal[2]]; });
+        const turn = (l: V3[]): number => area(l.map((p): V2 => [dot(p, u), dot(p, v)]));
+        // The outer loop counterclockwise about the plane's normal, holes clockwise.
+        let pts = onPlane(loop);
+        if (turn(pts) < 0) pts = pts.reverse();
+        const inner = holes.filter((h) => h.length >= 3).map((h) => { const q = onPlane(h); return turn(q) > 0 ? q.reverse() : q; });
+        return { docs: [oneFace([pts, ...inner].map((l) => l.map((p): P3 => [p[0] * k, p[1] * k, p[2] * k])), { kind: 'planar' }, () => undefined)] };
     }
     const a = s.axis, e1 = unit(cross(a, Math.abs(a[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])), e2 = cross(a, e1);
     const base = s.kind === 'cylinder' ? s.center : s.apex;
@@ -127,6 +134,20 @@ export function partDocument(loop: V3[], flat: V2[], s: Developable, metersPerUn
     // the kernel reads a trim-rim edge back from its points in space: past a third
     // of a turn, the part goes to the kernel as strips of at most a third each.
     const strips = Math.max(1, Math.ceil((tMax - tMin) / ((2 * Math.PI) / 3) - 1e-9));
+    const inner = holes.filter((h) => h.length >= 3);
+    if (inner.length) {
+        if (strips > 1) return { reason: 'it has a hole and turns past a third of a turn' };
+        // A hole's corners in the outer loop's (angle, distance): the angle of each point about the axis, taken
+        // within half a turn of the outline's middle, and its place along the generator.
+        const mid = (tMin + tMax) / 2;
+        const holeTG = inner.map((h) => h.map((p): V2 => {
+            const q = sub(p, base);
+            let t = Math.atan2(dot(q, e2), dot(q, e1));
+            while (t - mid > Math.PI) t -= 2 * Math.PI; while (mid - t > Math.PI) t += 2 * Math.PI;
+            return [t, s.kind === 'cylinder' ? dot(q, a) : Math.hypot(q[0], q[1], q[2])];
+        }));
+        return { docs: [railFace(pts, s, k, gPad, holeTG)] };
+    }
     const polys = strips === 1 ? [pts] : Array.from({ length: strips }, (_, i) => clipStrip(pts, tMin + ((tMax - tMin) * i) / strips, tMin + ((tMax - tMin) * (i + 1)) / strips)).filter((q) => q.length >= 3);
     return { docs: polys.map((poly) => railFace(poly, s, k, gPad)) };
 }
@@ -146,7 +167,7 @@ function clipStrip(poly: V2[], lo: number, hi: number): V2[] {
 }
 
 /** One trimmed-rail face on a cylinder or cone, bounded by the polygon `pts` in (angle, distance along the generator). */
-function railFace(pts: V2[], s: Developable & { kind: 'cylinder' | 'cone' }, k: number, gPadAll: number): object {
+function railFace(pts: V2[], s: Developable & { kind: 'cylinder' | 'cone' }, k: number, gPadAll: number, holes: V2[][] = []): object {
     const a = s.axis, e1 = unit(cross(a, Math.abs(a[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])), e2 = cross(a, e1);
     const base = s.kind === 'cylinder' ? s.center : s.apex;
     const sa = s.kind === 'cone' ? Math.sin(s.halfAngle) : 0, ca = s.kind === 'cone' ? Math.cos(s.halfAngle) : 1;
@@ -164,26 +185,30 @@ function railFace(pts: V2[], s: Developable & { kind: 'cylinder' | 'cone' }, k: 
     const bi = cross(a, ref);
     const rail = (g: number) => ({ type: 'arc', center: center(g).map((x) => x * k), normal: a, radius: radius(g) * k, startAngle: 0, sweepAngle: sweep, refAxis: ref });
     const railA = rail(g0), railB = rail(g1);
-    let uv = pts.map(([t, g]): V2 => [(t - t0) / sweep, (g - g0) / (g1 - g0)]);
-    // The face's front is S_u × S_v; its outer loop runs counterclockwise in (u, v).
+    const toUV = ([t, g]: V2): V2 => [(t - t0) / sweep, (g - g0) / (g1 - g0)];
+    let uv = pts.map(toUV);
+    // The face's front is S_u × S_v; its outer loop runs counterclockwise in (u, v), its holes clockwise.
     if (area(uv) < 0) uv = uv.reverse();
+    const inner = holes.map((h) => { const q = h.map(toUV); return area(q) > 0 ? q.reverse() : q; });
     const S = ([u, v]: V2): P3 => {
         const th = u * sweep, g = g0 + v * (g1 - g0), c = center(g), r = radius(g);
         return [0, 1, 2].map((i) => (c[i] + r * (Math.cos(th) * ref[i] + Math.sin(th) * bi[i])) * k) as P3;
     };
     const host = { railA, railB };
-    return oneFace(uv.map(S), { kind: 'trimmed-rail', railA, railB, sourceKind: 'ruled' },
-        (i) => ({ type: 'trim-rim', host, uvCurve: { type: 'uv-line', start: uv[i], end: uv[(i + 1) % uv.length] }, offset: 0 }));
+    const loops = [uv, ...inner];
+    return oneFace(loops.map((l) => l.map(S)), { kind: 'trimmed-rail', railA, railB, sourceKind: 'ruled' },
+        (l, i) => ({ type: 'trim-rim', host, uvCurve: { type: 'uv-line', start: loops[l][i], end: loops[l][(i + 1) % loops[l].length] }, offset: 0 }));
 }
 
 /** Lay a part flat through the kernel: its outline (and the same corners flat) on its surface, read as one face (or a few strips) and unfolded exactly. */
-export async function kernelPiece(loop: V3[], flat: V2[], s: Developable, metersPerUnit: number): Promise<KernelResult> {
+export async function kernelPiece(loop: V3[], flat: V2[], s: Developable, metersPerUnit: number, triangles = false, holes: V3[][] = []): Promise<KernelResult> {
     await kernelReady();
-    const made = partDocument(loop, flat, s, metersPerUnit);
+    const made = partDocument(loop, flat, s, metersPerUnit, holes);
     if ('reason' in made) return { ok: false, reason: made.reason };
     const k = metersPerUnit;
     const loops: V2[][] = [];
     let strain = 0, exact = true;
+    const tris: number[] = [];
     for (const doc of made.docs) {
         const read = loadMesh(doc);
         if (!read.ok) return { ok: false, reason: `the kernel refused the face: ${read.error.message}` };
@@ -192,6 +217,7 @@ export async function kernelPiece(loop: V3[], flat: V2[], s: Developable, meters
         if (!piece) return { ok: false, reason: `the kernel did not lay it flat: ${laid.refused[0]?.code ?? 'no piece'}` };
         loops.push(...piece.loops.map((l) => l.map(([x, y]): V2 => [x / k, y / k])));
         strain = Math.max(strain, piece.strain); exact &&= piece.exact;
+        if (triangles) { const t = kernelTessellation(read.mesh).selectedFaceTriangles(new Set(['f'])); if (t) for (const x of t) tris.push(x / k); }
     }
-    return { ok: true, piece: { loops, strain, exact, strips: made.docs.length } };
+    return { ok: true, piece: { loops, strain, exact, strips: made.docs.length, ...(triangles ? { tris: Float32Array.from(tris) } : {}) } };
 }

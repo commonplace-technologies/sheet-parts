@@ -43,7 +43,11 @@ export interface FittedPart {
     glue: GlueLoop[];
     /** Per triangle of `outline.tris`, which developable piece of the net it is in; a fold runs between two. */
     member: number[];
+    /** A folded net's pieces, each on its own surface: its outline on the model (unthinned), the same corners flat, and its holes on the model. */
+    members?: NetMember[];
 }
+
+export interface NetMember { surface: Developable; loop: V3[]; flat: V2[]; holes: V3[][] }
 
 export interface Fitted {
     /** The mesh the parts are made of: the input, with triangles split where seams were cut straight. */
@@ -147,6 +151,7 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
     pieces.forEach(({ piece }, r) => { for (const t of piece.tris) of[t] = r; });
     // Each triangle's developable piece, before pieces join into nets: a fold runs where two meet.
     const member = Int32Array.from(of);
+    const singles = pieces;
     // Folded nets: neighbours whose seam lies flat alike stay joined, with a fold line between them.
     if (opts.fold && opts.fold > 0) {
         const { nets, netOf } = foldedNets(top, pieces.map((q) => q.piece), of, opts.fold, opts.room, opts.minHinge);
@@ -224,7 +229,14 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
             if (sf.kind === 'plane') continue;
             for (let k = 0; k < 3; k++) bendRadius = Math.min(bendRadius, bendRadiusAt(sf, vtx(m, m.tri[3 * t + k])));
         }
-        parts.push({ region: r, outline, glue, bendRadius, flat: outer.flat, holes: thinned.slice(1).map((l) => l.flat), surface, gap, shape, folds: folds.map((f) => ({ a: fix(f.a), b: fix(f.b), angle: f.angle })), pieces: count, member: piece.tris.map((t) => member[t]) });
+        let members: NetMember[] | undefined;
+        if (count > 1) {
+            members = [...new Set(piece.tris.map((t) => member[t]))].map((mi) => {
+                const ls = traceLoops(top, singles[mi].piece, member).loops.sort((a, b) => Math.abs(area2(b.flat)) - Math.abs(area2(a.flat)));
+                return { surface: charts.fits[singles[mi].chart].surface, loop: ls[0].verts.map((v) => vtx(top.mesh, v)), flat: ls[0].flat, holes: ls.slice(1).map((l) => l.verts.map((v) => vtx(top.mesh, v))) };
+            });
+        }
+        parts.push({ members, region: r, outline, glue, bendRadius, flat: outer.flat, holes: thinned.slice(1).map((l) => l.flat), surface, gap, shape, folds: folds.map((f) => ({ a: fix(f.a), b: fix(f.b), angle: f.angle })), pieces: count, member: piece.tris.map((t) => member[t]) });
     });
     return { top, regions, outlines: { regions: outlines, seams, tolerance: opts.detail }, parts };
 }

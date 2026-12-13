@@ -8,6 +8,7 @@
 import './sheet-parts.css';
 import { View, type ViewName } from './view/view';
 import { modelDrawing, partColor, partsDrawing } from './draw';
+import type { KernelPartInfo } from './core/kernelParts';
 import { sheetSvg, toDxf } from './core/export';
 import { bounds, yUpToZUp, type TriMesh } from './core/mesh';
 import { readMeshFile } from './core/obj';
@@ -177,9 +178,10 @@ let busy = false;
 let request = 0;
 function newWorker(): Worker {
     const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-    w.onmessage = (e: MessageEvent<{ id: number; result?: Result; error?: string }>) => {
-        busy = false;
+    w.onmessage = (e: MessageEvent<{ id: number; result?: Result; error?: string; kernel?: (KernelPartInfo | undefined)[]; kernelMs?: number; kernelError?: string }>) => {
         if (e.data.id !== request || !mesh) return;
+        if (e.data.kernel || e.data.kernelError) { busy = false; showKernel(e.data.kernel, e.data.kernelMs ?? 0, e.data.kernelError); return; }
+        if (!e.data.result || e.data.result.parts.every((q) => !q.surface)) busy = false;
         if (e.data.error) { say(e.data.error, true); return; }
         showResult(e.data.result!, params());
     };
@@ -197,6 +199,8 @@ function showResult(r: Result, _p: Params): void {
     if (!mesh) return;
     try {
         result = r;
+        kernelLine = r.parts.some((q) => q.surface) ? 'Building the parts in the kernel…' : '';
+        renderKernelLine();
         const problems = r.parts.filter((q) => q.problem).length;
         const oversize = r.sheets.placed.filter((q) => q.oversize).length;
         const leftOff = r.parts.filter((q) => q.leftOff).length;
@@ -218,6 +222,26 @@ function showResult(r: Result, _p: Params): void {
     } catch (e) {
         say((e as Error).message, true);
     }
+}
+
+/** What the kernel made of the fitted parts: the status line, the table's kernel column and the Parts view. */
+function showKernel(kernel: (KernelPartInfo | undefined)[] | undefined, ms: number, error?: string): void {
+    const r = result;
+    if (!r) return;
+    if (error || !kernel) { kernelLine = `The kernel did not run: ${error}`; renderKernelLine(); return; }
+    kernel.forEach((k, i) => { if (r.parts[i]) r.parts[i].kernel = k; });
+    const tried = kernel.filter(Boolean) as KernelPartInfo[];
+    const exact = tried.filter((k) => k.exact).length;
+    kernelLine = `${exact} of ${tried.length} parts built as exact kernel faces and laid flat by the kernel, ${(ms / 1000).toFixed(1)} s`;
+    renderKernelLine();
+    renderTable(r);
+    if (show === 'parts') render();
+}
+let kernelLine = '';
+function renderKernelLine(): void {
+    const el = $('kernel-line');
+    el.textContent = kernelLine;
+    el.hidden = !kernelLine;
 }
 
 function renderTotals(r: Result): void {
@@ -246,7 +270,8 @@ function renderTable(r: Result): void {
         const placed = r.sheets.placed.find((pl) => r.drawnPart[pl.part] === i);
         const minR = material() ? safeBendRadius(material()!) : 0;
         const note = q.problem ?? (q.leftOff ? 'Left off: narrower than the gap.' : placed?.oversize ? 'Larger than the sheet.' : (q.bendRadius ?? Infinity) < minR ? `Bends to ${mm(q.bendRadius!)} mm.` : '');
-        const row = [[String(i + 1), false], [q.flat ? `${mm(q.size[0])} × ${mm(q.size[1])}` : '–', true], [q.flat ? mm(q.deviation) : '–', true], [note, false]] as const;
+        const k = q.kernel, kernelText = !q.surface || q.leftOff ? '' : !k ? '…' : k.exact ? 'Exact' : k.reason ? `Not built: ${k.reason}` : `Strain ${k.strain.toExponential(1)}`;
+        const row = [[String(i + 1), false], [q.flat ? `${mm(q.size[0])} × ${mm(q.size[1])}` : '–', true], [q.flat ? mm(q.deviation) : '–', true], [kernelText, false], [note, false]] as const;
         for (const [k, [text, num]] of row.entries()) {
             const td = document.createElement('td');
             td.textContent = text;
