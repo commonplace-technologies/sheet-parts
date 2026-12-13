@@ -19,11 +19,17 @@ import { toSheet } from './layout';
 import { partsDrawing } from '../draw';
 import type { SheetMaterial } from './materials';
 import { totals } from './totals';
+import { kernelView, labelPlaces, type PartBodies } from './bookViews';
 
-export interface BookLine { layer: 'cut' | 'score' | 'valley' | 'mountain' | 'guide'; points: V2[] }
+export interface BookLine { layer: 'cut' | 'score' | 'valley' | 'mountain' | 'guide' | 'visible' | 'silhouette' | 'hidden' | 'ghost'; points: V2[]; fill?: true }
 export interface BookText { kind: 'part' | 'edge-id' | 'page'; text: string; at: V2; size: number; angle: number }
 export interface BookFill { faceId: string; rings: V2[][]; color: string }
-export interface BookPage { index: number; width: number; height: number; lines: BookLine[]; texts: BookText[]; fills: BookFill[]; regions: never[] }
+export interface BookPage {
+    index: number; width: number; height: number; lines: BookLine[]; texts: BookText[]; fills: BookFill[]; regions: never[];
+    /** Pens for the kernel's view layers (`visible`, `silhouette`, `ghost`), from its view style. */
+    pens?: Record<string, { width: number; color: string; dash: readonly number[] }>;
+    fillBleed?: number;
+}
 
 export interface BookOptions {
     /** Page size, mm; US Letter by default. */
@@ -37,6 +43,8 @@ export interface BookOptions {
     minFoldDeg?: number;
     /** What the parts are cut from, for the cover's totals and bend check. */
     material?: SheetMaterial;
+    /** Each drawn part as kernel meshes (`bookViews.partBodies`): the views are then drawn by the kernel's `viewDrawing`. */
+    bodies?: PartBodies[];
 }
 
 /** One step of the build: the part to add, the seams that join it to what is built, and those that close it on itself. */
@@ -125,6 +133,13 @@ function scene(r: Result, colors: string[], minFoldDeg: number): Scene {
         lines.push({ part: k, kind: d.edgeKinds[e] === 2 ? 'valley' : d.edgeKinds[e] === 3 ? 'mountain' : 'cut', pts });
     });
     return { tris: Float64Array.from(list), partOf: Int32Array.from(partOf), color: r.drawnPart.map((pi) => colors[r.regionColor[r.parts[pi].region] % colors.length]), lines, label: r.drawn.map((d) => d.label) };
+}
+
+/** Each drawn part's triangles as the Parts view shows them, 9 numbers a triangle. */
+export function partTriangles(r: Result, minFoldDeg = 1): Float64Array[] {
+    const s = scene(r, PART_COLORS, minFoldDeg), lists: number[][] = r.drawn.map(() => []);
+    s.partOf.forEach((k, t) => { for (let i = 0; i < 9; i++) lists[k].push(s.tris[9 * t + i]); });
+    return lists.map((l) => Float64Array.from(l));
 }
 
 /** Per drawn part: drawn in its color, in gray (built), or left out. */
@@ -358,13 +373,27 @@ export function assemblyBook(r: Result, title: string, opts: BookOptions = {}): 
     const text = (p: BookPage, t: string, x: number, y: number, size: number, kind: BookText['kind'] = 'edge-id'): void => { p.texts.push({ kind, text: t, at: [x, y], size, angle: 0 }); };
     const all: Show[] = Array(n).fill('color');
     const steps = buildOrder(r);
+    /** A view into a box on the page: by the kernel when it has the parts' meshes, else by the depth buffer. Returns where part `want`'s number went, if asked. */
+    const view = (show: Show[], dir: V3, box: [number, number, number, number], p: BookPage, numbers: boolean, labelSize: number, rasterRes: number): void => {
+        if (!opts.bodies) { drawRaster(raster(s, show, dir, rasterRes), s, show, box, p, numbers, labelSize); return; }
+        const [bx, by, bw, bh] = box;
+        const { drawing, partOf } = kernelView(opts.bodies, s.color, show, dir, bw, bh);
+        const at = (q: readonly number[]): V2 => [bx + q[0], by + q[1]];
+        for (const f of drawing.fills) p.fills.push({ faceId: f.faceId, rings: f.rings.map((ring) => ring.map(at)), color: f.color });
+        for (const l of drawing.lines) p.lines.push({ layer: l.layer as BookLine['layer'], points: l.points.map(at), ...(l.fill ? { fill: true as const } : {}) });
+        if (drawing.pens) p.pens = { ...p.pens, ...(drawing.pens as BookPage['pens']) };
+        if (drawing.fillBleed !== undefined) p.fillBleed = drawing.fillBleed;
+        const places = labelPlaces(drawing, partOf);
+        if (numbers) for (const [k, pl] of places) if (show[k] === 'color' && pl.clearance >= labelSize / 3) p.texts.push({ kind: 'part', text: s.label[k], at: at(pl.at), size: labelSize, angle: 0 });
+        lastPlaces = new Map([...places].map(([k, v]) => [k, at(v.at)]));
+    };
+    let lastPlaces = new Map<number, V2>();
 
     // Cover.
     const cover = page();
     text(cover, title, W / 2, H - M - 6, 9, 'part');
     text(cover, 'Assembly book', W / 2, H - M - 15, 5);
-    const big = raster(s, all, unit(viewFrom(-60, 30)), res);
-    drawRaster(big, s, all, [M, 70, W - 2 * M, H - 2 * M - 95], cover, true, 3.6);
+    view(all, unit(viewFrom(-60, 30)), [M, 70, W - 2 * M, H - 2 * M - 95], cover, true, 3.6, res);
     const sheets = r.sheets;
     const t = totals(r, opts.material), m = opts.material;
     [
@@ -385,8 +414,7 @@ export function assemblyBook(r: Result, title: string, opts: BookOptions = {}): 
     text(views, `${title} · views`, W / 2, H - M - 4, 5, 'part');
     const vw = (W - 2 * M) / 2, vh = (H - 2 * M - 14) / 3;
     VIEWS.forEach(([az, el], i) => {
-        const ra = raster(s, all, unit(viewFrom(az, el)), Math.round(res * 0.6));
-        drawRaster(ra, s, all, [M + (i % 2) * vw, M + (2 - Math.floor(i / 2)) * vh, vw, vh], views, true, 2.8);
+        view(all, unit(viewFrom(az, el)), [M + (i % 2) * vw, M + (2 - Math.floor(i / 2)) * vh, vw, vh], views, true, 2.8, Math.round(res * 0.6));
     });
 
     // Steps, four to a page.
@@ -402,12 +430,14 @@ export function assemblyBook(r: Result, title: string, opts: BookOptions = {}): 
         let dir = unit(viewFrom(-60, 30)), most = -Infinity;
         const nrm = facing(s, st.part);
         for (const [az, el] of VIEWS) { const d = unit(viewFrom(az, el)), c = -dot(d, nrm); if (c > most) { most = c; dir = d; } }
-        drawRaster(raster(s, built, dir, Math.round(res * 0.7)), s, built, [cx + 2, cy + 22, cw - 4, ch - 26], p, false, 3);
+        view(built, dir, [cx + 2, cy + 22, cw - 4, ch - 26], p, false, 3, Math.round(res * 0.7));
         // The new part's number where it shows.
-        const ra = raster(s, built, dir, 48);
+        const place = lastPlaces.get(st.part);
+        if (opts.bodies && place) text(p, s.label[st.part], place[0], place[1], 4, 'part');
+        const ra = opts.bodies ? null : raster(s, built, dir, 48);
         let sx = 0, sy = 0, c = 0;
-        for (let k = 0; k < ra.id.length; k++) if (ra.id[k] === st.part && !ra.back[k]) { sx += k % ra.w; sy += Math.floor(k / ra.w); c++; }
-        if (c) {
+        if (ra) for (let k = 0; k < ra.id.length; k++) if (ra.id[k] === st.part && !ra.back[k]) { sx += k % ra.w; sy += Math.floor(k / ra.w); c++; }
+        if (ra && c) {
             const cell = Math.min((cw - 4) / ra.w, (ch - 26) / ra.h), ox = cx + 2 + (cw - 4 - cell * ra.w) / 2, oy = cy + 22 + (ch - 26 - cell * ra.h) / 2;
             text(p, s.label[st.part], ox + (sx / c + 0.5) * cell, oy + (sy / c + 0.5) * cell, 4, 'part');
         }

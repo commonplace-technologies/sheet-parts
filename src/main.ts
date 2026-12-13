@@ -345,9 +345,9 @@ $('export-book').addEventListener('click', () => {
     button.disabled = true;
     say('Drawing the assembly book…');
     const w = new Worker(new URL('./bookWorker.ts', import.meta.url), { type: 'module' });
-    w.onmessage = (e: MessageEvent<{ pdf?: Uint8Array<ArrayBuffer>; pages?: number; error?: string }>) => {
+    w.onmessage = (e: MessageEvent<{ pdf?: Uint8Array<ArrayBuffer>; pages?: number; exact?: number; parts?: number; error?: string }>) => {
         w.terminate(); button.disabled = false;
-        if (e.data.pdf) { download(`${baseName()}-assembly.pdf`, e.data.pdf, 'application/pdf'); say(`Assembly book: ${e.data.pages} pages.`); }
+        if (e.data.pdf) { download(`${baseName()}-assembly.pdf`, e.data.pdf, 'application/pdf'); say(`Assembly book: ${e.data.pages} pages, views drawn by the kernel (${e.data.exact} of ${e.data.parts} parts as exact faces).`); }
         else say(`The assembly book failed: ${e.data.error}`);
     };
     w.postMessage({ result, title: meshName.replace(/\.[^.]+$/, '') || 'Parts', material: materialSelect.value });
