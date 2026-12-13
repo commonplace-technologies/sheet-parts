@@ -89,36 +89,51 @@ export function partDocument(loop: V3[], flat: V2[], s: Developable, metersPerUn
     const raw = loop.map((p): number => { const q = sub(p, base); return Math.atan2(dot(q, e2), dot(q, e1)); });
     // The flat outline's own coordinates: the angle about the axis up to a turn and a sign
     // (the flat part may be mirrored), and the place along the generator.
-    let phi = 0;
+    // On a cone, a corner at the apex (the flat origin) has no angle of its own: it takes its neighbours'.
+    const reach = s.kind === 'cone' ? Math.max(...flat.map((q) => Math.hypot(q[0], q[1]))) : 0;
+    const isApex = flat.map((q) => s.kind === 'cone' && Math.hypot(q[0], q[1]) <= 1e-9 * reach);
+    const apexes = isApex.filter(Boolean).length;
+    if (apexes > 1) return { reason: 'it meets its cone\'s apex more than once' };
+    if (apexes && holes.some((h) => h.length >= 3)) return { reason: 'it has a hole and reaches its cone\'s apex' };
+    let phi = 0, started = false;
     const fa = flat.map((q, i): V2 => {
         if (s.kind === 'cylinder') return [q[0] / s.radius, q[1]];
+        if (isApex[i]) return [NaN, 0];
         let f = Math.atan2(q[1], q[0]);
-        if (i > 0) { while (f - phi > Math.PI) f -= 2 * Math.PI; while (phi - f > Math.PI) f += 2 * Math.PI; }
-        phi = f;
+        if (started) { while (f - phi > Math.PI) f -= 2 * Math.PI; while (phi - f > Math.PI) f += 2 * Math.PI; }
+        phi = f; started = true;
         return [f / sa, Math.hypot(q[0], q[1])];
     });
     // A piece around its cone's apex: its flat outline winds round the origin.
-    if (s.kind === 'cone') {
+    if (s.kind === 'cone' && !apexes) {
         let f = phi, g = Math.atan2(flat[0][1], flat[0][0]);
         while (g - f > Math.PI) g -= 2 * Math.PI; while (f - g > Math.PI) g += 2 * Math.PI;
         if (Math.abs(g - fa[0][0] * sa) > Math.PI) return { reason: 'it surrounds its cone\'s apex' };
     }
     // The sign, and the turn that puts the first corner at its angle on the model.
     const wrap = (x: number): number => x - 2 * Math.PI * Math.round(x / (2 * Math.PI));
-    const miss = (sg: number): number => fa.reduce((m, [t], i) => m + Math.abs(wrap(raw[i] - raw[0] - sg * (t - fa[0][0]))), 0);
+    const i0 = isApex.indexOf(false);
+    const miss = (sg: number): number => fa.reduce((m, [t], i) => isApex[i] ? m : m + Math.abs(wrap(raw[i] - raw[i0] - sg * (t - fa[i0][0]))), 0);
     const sg = miss(1) <= miss(-1) ? 1 : -1;
-    const at = (q: V2, t0: number): V2 => [raw[0] + sg * (q[0] - t0), q[1]];
-    const tg = fa.map((q) => at(q, fa[0][0]));
-    const ts = tg.map((x) => x[0]), gs = tg.map((x) => x[1]);
+    const at = (q: V2, t0: number): V2 => [raw[i0] + sg * (q[0] - t0), q[1]];
+    const tg = fa.map((q) => at(q, fa[i0][0]));
+    const ts = tg.map((x) => x[0]).filter((x) => !Number.isNaN(x)), gs = tg.map((x) => x[1]);
     const tMin = Math.min(...ts), tMax = Math.max(...ts), gMin = Math.min(...gs), gMax = Math.max(...gs);
     const gPad = 0.02 * (gMax - gMin) + 1e-9;
-    if (s.kind === 'cone' && gMin <= 0) return { reason: 'it reaches its cone\'s apex' };
     // On a cone a straight flat side is not straight in (angle, distance): follow it in steps.
+    // The apex goes in as two points at distance 0, at the angles of the rulings on either side of it
+    // (the kernel's face meets the apex along two rulings).
     const pts: V2[] = [];
     const n = flat.length;
     for (let i = 0; i < n; i++) {
+        if (isApex[i]) {
+            const before = tg[(i + n - 1) % n][0], after = tg[(i + 1) % n][0];
+            if (Math.abs(after - before) < 1e-9) return { reason: 'it meets its cone\'s apex in a point' };
+            pts.push([before, 0], [after, 0]);
+            continue;
+        }
         pts.push(tg[i]);
-        if (s.kind !== 'cone') continue;
+        if (s.kind !== 'cone' || isApex[(i + 1) % n]) continue;
         const p = flat[i], q = flat[(i + 1) % n], steps = Math.min(16, Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / (0.02 * (gMax - gMin) + 1e-9))));
         let f = Math.atan2(p[1], p[0]);
         const f0 = f;
@@ -183,7 +198,9 @@ function railFace(pts: V2[], s: Developable & { kind: 'cylinder' | 'cone' }, k: 
     const radius = (g: number): number => (s.kind === 'cylinder' ? s.radius : g * sa);
     const ref: V3 = [0, 1, 2].map((i) => Math.cos(t0) * e1[i] + Math.sin(t0) * e2[i]) as V3;
     const bi = cross(a, ref);
-    const rail = (g: number) => ({ type: 'arc', center: center(g).map((x) => x * k), normal: a, radius: radius(g) * k, startAngle: 0, sweepAngle: sweep, refAxis: ref });
+    const rail = (g: number) => g === 0
+        ? { type: 'segment', a: base.map((x) => x * k), b: base.map((x) => x * k) }
+        : { type: 'arc', center: center(g).map((x) => x * k), normal: a, radius: radius(g) * k, startAngle: 0, sweepAngle: sweep, refAxis: ref };
     const railA = rail(g0), railB = rail(g1);
     const toUV = ([t, g]: V2): V2 => [(t - t0) / sweep, (g - g0) / (g1 - g0)];
     let uv = pts.map(toUV);
@@ -195,9 +212,26 @@ function railFace(pts: V2[], s: Developable & { kind: 'cylinder' | 'cone' }, k: 
         return [0, 1, 2].map((i) => (c[i] + r * (Math.cos(th) * ref[i] + Math.sin(th) * bi[i])) * k) as P3;
     };
     const host = { railA, railB };
+    // At the apex (rail A a point), two corners on v = 0 are one vertex: the apex, between two rulings.
+    let apex = -1;
+    if (g0 === 0) {
+        const low = uv.map(([, v]) => v <= 1e-12);
+        const at = low.findIndex((x, i) => x && low[(i + 1) % uv.length]);
+        if (at >= 0) {
+            const n = uv.length;
+            uv = Array.from({ length: n - 2 }, (_, m) => uv[(at + 2 + m) % n]);
+            uv.push([NaN, 0]);
+            apex = n - 2;
+        }
+    }
     const loops = [uv, ...inner];
-    return oneFace(loops.map((l) => l.map(S)), { kind: 'trimmed-rail', railA, railB, sourceKind: 'ruled' },
-        (l, i) => ({ type: 'trim-rim', host, uvCurve: { type: 'uv-line', start: loops[l][i], end: loops[l][(i + 1) % loops[l].length] }, offset: 0 }));
+    const place = (q: V2): P3 => (Number.isNaN(q[0]) ? base.map((x) => x * k) as P3 : S(q));
+    return oneFace(loops.map((l) => l.map(place)), { kind: 'trimmed-rail', railA, railB, sourceKind: 'ruled' },
+        (l, i) => {
+            const j = (i + 1) % loops[l].length;
+            if (l === 0 && (i === apex || j === apex)) return undefined;
+            return { type: 'trim-rim', host, uvCurve: { type: 'uv-line', start: loops[l][i], end: loops[l][j] }, offset: 0 };
+        });
 }
 
 /** Lay a part flat through the kernel: its outline (and the same corners flat) on its surface, read as one face (or a few strips) and unfolded exactly. */

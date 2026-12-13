@@ -19,7 +19,9 @@
     "corpus:compare": "CORPUS_SUITE=compare vitest run --config corpus/vitest.config.ts && node corpus/render.mjs && node corpus/sheets-png.cjs && node corpus/compare-page.mjs"
   },
   "dependencies": {
-    "@commonplace-technologies/kernel": "0.1.4",
+    "@commonplace-technologies/kernel": "0.1.5",
+    "@commonplace-technologies/kernel-dxf": "0.1.5",
+    "@commonplace-technologies/kernel-stl": "0.1.5",
     "three": "^0.181.2"
   },
   "devDependencies": {
