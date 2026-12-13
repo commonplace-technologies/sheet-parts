@@ -20,7 +20,8 @@
   },
   "dependencies": {
     "@commonplace-technologies/kernel": "0.1.4",
-    "three": "^0.181.2"
+    "three": "^0.181.2",
+    "three-stdlib": "^2.36.1"
   },
   "devDependencies": {
     "@types/three": "^0.181.0",
