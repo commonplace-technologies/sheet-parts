@@ -88,7 +88,7 @@ materialSelect.addEventListener('change', () => {
     }
     schedule();
 });
-for (const id of ['units', 'sheet', 'autosplit', 'fold']) $(id).addEventListener('change', () => {
+for (const id of ['units', 'sheet', 'autosplit', 'fold', 'kernelfit']) $(id).addEventListener('change', () => {
     fitNext = id === 'units';
     if (id === 'units') { scale = 1; fitGapToSize(); }
     if (id === 'fold') methodControls();
@@ -123,6 +123,7 @@ function methodControls(): void {
     for (const id of ['parts', 'autosplit', 'flex']) $<HTMLInputElement>(id).disabled = fitted;
     $('fitgap-field').hidden = !fitted;
     $('fold-field').hidden = !fitted;
+    $('kernelfit-field').hidden = !fitted;
     $('crease-field').hidden = !fitted;
     $('hinge-field').hidden = !fitted || !$<HTMLInputElement>('fold').checked;
 }
@@ -149,6 +150,7 @@ function params(): Params {
         method: $<HTMLSelectElement>('method').value === 'lamina' ? 'lamina' : 'fitted',
         fitGap: Number($<HTMLInputElement>('fitgap').value),
         fitFeatures: Number($<HTMLInputElement>('crease').value),
+        fitKernel: $<HTMLInputElement>('kernelfit').checked,
         fitFold: $<HTMLInputElement>('fold').checked ? 0.5 : 0,
         fitHinge: Number($<HTMLInputElement>('hinge').value) / 100,
     };
