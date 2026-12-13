@@ -9,7 +9,7 @@
 import { developableCharts } from './charts';
 import { developChart, type FlatPiece } from './develop';
 import { foldedNets, type FoldLine } from './nets';
-import { projectTo, type Developable } from './developable';
+import { bendRadiusAt, projectTo, type Developable } from './developable';
 import { featureCurves } from './features';
 import { slitStraight } from './slit';
 import { straightenSeams } from './straighten';
@@ -37,6 +37,8 @@ export interface FittedPart {
     folds: FoldLine[];
     /** How many developable pieces the part holds (more than one in a folded net). */
     pieces: number;
+    /** The tightest radius the part bends to, model units; infinite for a flat part. */
+    bendRadius: number;
     /** The outer loop, then the holes, before thinning: for pairing the sides to glue (`joins.ts` `glueRuns`). */
     glue: GlueLoop[];
     /** Per triangle of `outline.tris`, which developable piece of the net it is in; a fold runs between two. */
@@ -215,7 +217,14 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
         };
         const shape = piece.tris.map((t): [V3, V3, V3] => [at(m.tri[3 * t]), at(m.tri[3 * t + 1]), at(m.tri[3 * t + 2])]);
         const glue: GlueLoop[] = loops.map((l) => ({ v: l.verts, flat: l.flat.map(fix), self: l.seam.map((nb) => nb === r) }));
-        parts.push({ region: r, outline, glue, flat: outer.flat, holes: thinned.slice(1).map((l) => l.flat), surface, gap, shape, folds: folds.map((f) => ({ a: fix(f.a), b: fix(f.b), angle: f.angle })), pieces: count, member: piece.tris.map((t) => member[t]) });
+        // The tightest bend: each triangle's corners on its own chart's surface.
+        let bendRadius = Infinity;
+        for (const t of piece.tris) {
+            const sf = charts.fits[charts.of[t]].surface;
+            if (sf.kind === 'plane') continue;
+            for (let k = 0; k < 3; k++) bendRadius = Math.min(bendRadius, bendRadiusAt(sf, vtx(m, m.tri[3 * t + k])));
+        }
+        parts.push({ region: r, outline, glue, bendRadius, flat: outer.flat, holes: thinned.slice(1).map((l) => l.flat), surface, gap, shape, folds: folds.map((f) => ({ a: fix(f.a), b: fix(f.b), angle: f.angle })), pieces: count, member: piece.tris.map((t) => member[t]) });
     });
     return { top, regions, outlines: { regions: outlines, seams, tolerance: opts.detail }, parts };
 }

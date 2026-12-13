@@ -90,6 +90,8 @@ export interface PartResult {
     member?: number[];
     /** Fitted: how many developable pieces the part holds. */
     pieces?: number;
+    /** Fitted: the tightest radius the part bends to, mm; infinite for a flat part. */
+    bendRadius?: number;
     /** Fitted: the outline's loops before thinning, for numbering the seams (`glueRuns`). */
     glue?: GlueLoop[];
 }
@@ -187,7 +189,7 @@ export function run(input: TriMesh, p: Params): Result {
             for (const v of c.cut) { x0 = Math.min(x0, v[0]); y0 = Math.min(y0, v[1]); x1 = Math.max(x1, v[0]); y1 = Math.max(y1, v[1]); }
             return {
                 region: q.region, outline: q.outline, flat: q.flat, folds: [], crossings: 0, deviation: q.gap,
-                cut: { cut: c.cut, score: c.score }, size: [x1 - x0, y1 - y0], shape: q.shape, holes: q.holes, creases: q.folds, pieces: q.pieces, member: q.member, glue: q.glue,
+                cut: { cut: c.cut, score: c.score }, size: [x1 - x0, y1 - y0], shape: q.shape, holes: q.holes, creases: q.folds, pieces: q.pieces, member: q.member, glue: q.glue, bendRadius: q.bendRadius,
             };
         });
         return finish(f.regions, f.outlines, fparts, f.top);

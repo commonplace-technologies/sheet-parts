@@ -53,7 +53,9 @@
               <label class="house-labeled-row"><span class="house-control-label">Up</span><span class="house-select house-select--compact house-labeled-row-control"><select id="up" class="house-input house-input--compact">
                 <option value="z">Z up</option><option value="y">Y up</option>
               </select></span></label>
-              <div class="house-readout"><span class="house-control-label">Size</span><span class="house-readout-value" id="ro-size">–</span></div>
+              <div class="house-field size-field"><span class="house-control-label">Size, mm</span>
+                <span class="size-row"><input id="size-0" class="house-input house-input--compact house-num" type="number" min="1" step="any" aria-label="Width, mm" title="Width (x)"><span aria-hidden="true">×</span><input id="size-1" class="house-input house-input--compact house-num" type="number" min="1" step="any" aria-label="Depth, mm" title="Depth (y)"><span aria-hidden="true">×</span><input id="size-2" class="house-input house-input--compact house-num" type="number" min="1" step="any" aria-label="Height, mm" title="Height (z)"></span>
+                <span class="house-field-hint"><span id="ro-scale">Full size</span> · <button type="button" id="size-reset" class="link-button">Reset</button> Type any one side; the others follow.</span></div>
               <div class="house-readout"><span class="house-control-label">Triangles</span><span class="house-readout-value" id="ro-tris">–</span></div>
               <p class="house-field-hint" id="ro-checks"></p>
             </div>
@@ -101,6 +103,8 @@
             <div class="house-panel-section-body">
               <label class="house-field"><span class="house-control-label">Glue flap depth</span>
                 <span class="house-slider-row"><input id="flap" class="house-slider" type="range" min="0" max="30" step="1" value="8"><output class="house-slider-readout" for="flap" id="flap-out">8 mm</output></span></label>
+              <label class="house-labeled-row"><span class="house-control-label">Material</span><span class="house-select house-select--compact house-labeled-row-control"><select id="material" class="house-input house-input--compact" title="What the parts are cut from: it sets the sheet, the kerf, and the tightest bend the parts are checked against."><option value="">None: choose a sheet</option></select></span></label>
+              <p class="house-field-hint" id="material-note" hidden></p>
               <label class="house-labeled-row"><span class="house-control-label">Sheet</span><span class="house-select house-select--compact house-labeled-row-control"><select id="sheet" class="house-input house-input--compact">
                 <option value="610x457">610 × 457 mm (cutter bed)</option><option value="297x210">A4, 297 × 210 mm</option><option value="420x297">A3, 420 × 297 mm</option><option value="1220x610">1220 × 610 mm</option><option value="2440x1220">2440 × 1220 mm</option>
               </select></span></label>
@@ -109,6 +113,8 @@
           <section class="house-panel-section">
             <div class="house-panel-section-header"><span class="house-panel-title">Parts</span></div>
             <div class="house-panel-section-body">
+              <div class="totals" id="totals"></div>
+              <p class="house-field-hint" id="too-tight" hidden></p>
               <div class="house-table-wrap"><table class="house-table parts-table"><thead><tr><th>Part</th><th class="house-num">Flat size, mm</th><th class="house-num">Gap, mm</th><th>Note</th></tr></thead><tbody id="parts-body"></tbody></table></div>
               <button id="export-svg" type="button" class="house-button house-button--compact">Export SVG</button>
               <button id="export-book" type="button" class="house-button house-button--compact" title="A PDF to build from: the model with its part numbers, one step per part in gluing order, and a map of each sheet.">Assembly book (PDF)</button>

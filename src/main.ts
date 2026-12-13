@@ -14,6 +14,8 @@ import { readMeshFile } from './core/obj';
 import { DEFAULTS, scaleMesh, type Params, type Result } from './core/pipeline';
 import { SAMPLES } from './core/samples';
 import { CREDIT, TRIANGULATED_LABEL } from './core/method';
+import { MATERIALS, safeBendRadius, sheetSize } from './core/materials';
+import { totals } from './core/totals';
 import teapotUrl from './models/teapot.obj?url';
 import bunnyUrl from './models/stanford-bunny.obj?url';
 
@@ -53,6 +55,8 @@ let show: Show = 'parts';
 let source: TriMesh | null = null;
 let mesh: TriMesh | null = null;
 let meshName = '';
+/** The model's size as asked, over its size as read (`Units` says what a file unit is). */
+let scale = 1;
 let result: Result | null = null;
 let fitNext = true;
 
@@ -67,7 +71,51 @@ for (const [id, fmt] of sliders) {
 }
 $('up').addEventListener('change', () => { orient(); fitNext = true; schedule(); });
 function orient(): void { mesh = source && ($<HTMLSelectElement>('up').value === 'y' ? yUpToZUp(source) : source); }
-for (const id of ['units', 'sheet', 'autosplit', 'fold']) $(id).addEventListener('change', () => { fitNext = id === 'units'; if (id === 'fold') methodControls(); schedule(); });
+// Material: it fixes the sheet and the kerf, and parts are checked against its tightest bend.
+const materialSelect = $<HTMLSelectElement>('material'), sheetSelect = $<HTMLSelectElement>('sheet');
+materialSelect.append(...MATERIALS.map((m) => new Option(m.name, m.id)));
+const material = () => MATERIALS.find((m) => m.id === materialSelect.value);
+materialSelect.addEventListener('change', () => {
+    const m = material(), note = $('material-note');
+    sheetSelect.disabled = !!m;
+    note.hidden = !m;
+    if (m) {
+        const [w, h] = sheetSize(m), value = `${+w.toFixed(1)}x${+h.toFixed(1)}`;
+        if (![...sheetSelect.options].some((o) => o.value === value)) sheetSelect.append(new Option(`${mm(w)} × ${mm(h)} mm`, value));
+        sheetSelect.value = value;
+        note.textContent = `${+(m.thickness * 1000).toFixed(2)} mm thick, kerf ${+(m.kerf * 1000).toFixed(2)} mm, bends no tighter than ${mm(safeBendRadius(m))} mm. ${m.source}`;
+    }
+    schedule();
+});
+for (const id of ['units', 'sheet', 'autosplit', 'fold']) $(id).addEventListener('change', () => {
+    fitNext = id === 'units';
+    if (id === 'units') { scale = 1; fitGapToSize(); }
+    if (id === 'fold') methodControls();
+    schedule();
+});
+
+// Model size: typing one side scales the whole model; the others follow when the result comes back.
+const sizeInputs = [0, 1, 2].map((k) => $<HTMLInputElement>(`size-${k}`));
+sizeInputs.forEach((input, k) => input.addEventListener('change', () => {
+    const v = Number(input.value), read = mesh ? bounds(mesh).size[k] * Number($<HTMLSelectElement>('units').value) : 0;
+    if (!(v > 0) || !(read > 0)) { showSize(); return; }
+    scale = v / read; fitNext = true; fitGapToSize(); showSize(); schedule();
+}));
+$('size-reset').addEventListener('click', () => { scale = 1; fitNext = true; fitGapToSize(); showSize(); schedule(); });
+function showSize(): void {
+    if (!mesh) return;
+    const u = Number($<HTMLSelectElement>('units').value) * scale;
+    bounds(mesh).size.forEach((x, k) => { if (document.activeElement !== sizeInputs[k]) sizeInputs[k].value = mm(x * u); });
+    $('ro-scale').textContent = Math.abs(scale - 1) < 1e-9 ? 'Full size' : `Scale ${scale >= 1 ? `${+(scale).toPrecision(3)}:1` : `1:${+(1 / scale).toPrecision(3)}`}`;
+}
+/** The fitted gap starts at 2% of the model's longest side (4 mm on 200 mm). */
+function fitGapToSize(): void {
+    if (!mesh) return;
+    const longest = Math.max(...bounds(mesh).size) * Number($<HTMLSelectElement>('units').value) * scale;
+    const g = $<HTMLInputElement>('fitgap');
+    g.value = String(Math.min(20, Math.max(0.5, Math.round(0.02 * longest * 2) / 2)));
+    $<HTMLOutputElement>('fitgap-out').value = `${g.value} mm`;
+}
 /** The triangulated method's own controls are off while the fitted method is on. */
 function methodControls(): void {
     const fitted = $<HTMLSelectElement>('method').value === 'fitted';
@@ -85,7 +133,7 @@ function params(): Params {
     const detail = Number($<HTMLInputElement>('detail').value);
     return {
         ...DEFAULTS,
-        unit: Number($<HTMLSelectElement>('units').value),
+        unit: Number($<HTMLSelectElement>('units').value) * scale,
         sharpDeg: Number($<HTMLInputElement>('sharp').value),
         targetParts: Number($<HTMLInputElement>('parts').value),
         flex: Number($<HTMLInputElement>('flex').value),
@@ -94,6 +142,8 @@ function params(): Params {
         maxPoints: 40 + Math.round(50 * detail),
         flapDepth: Number($<HTMLInputElement>('flap').value),
         sheetW: w, sheetH: h,
+        // Parts stand at least two kerfs apart, so each keeps its own edge.
+        gap: Math.max(DEFAULTS.gap, 2000 * (material()?.kerf ?? 0)),
         autoSplit: $<HTMLInputElement>('autosplit').checked,
         method: $<HTMLSelectElement>('method').value === 'lamina' ? 'lamina' : 'fitted',
         fitGap: Number($<HTMLInputElement>('fitgap').value),
@@ -143,7 +193,7 @@ function compute(): void {
     busy = true;
     worker.postMessage({ id: ++request, mesh: { pos: mesh.pos, tri: mesh.tri }, params: params() });
 }
-function showResult(r: Result, p: Params): void {
+function showResult(r: Result, _p: Params): void {
     if (!mesh) return;
     try {
         result = r;
@@ -154,19 +204,37 @@ function showResult(r: Result, p: Params): void {
         $('ro-parts').textContent = String(r.drawn.length);
         $('ro-sheets').textContent = String(r.sheets.count);
         $('ro-gap').textContent = `${mm(Math.max(0, ...r.parts.map((q) => q.deviation)))} mm`;
-        const b = bounds(mesh);
-        $('ro-size').textContent = b.size.map((s) => mm(s * p.unit)).join(' × ') + ' mm';
+        showSize();
         $('ro-tris').textContent = String(r.model.nT);
         const checks: string[] = [];
         if (r.model.open) checks.push(`${r.model.open} open edges`);
         if (r.model.flipped) checks.push(`${r.model.flipped} edges between faces facing opposite ways`);
         if (r.model.nonManifold.length) checks.push(`${r.model.nonManifold.length} edges shared by three or more faces`);
         $('ro-checks').textContent = checks.length ? checks.join('. ') + '.' : 'A clean shell.';
+        renderTotals(r);
         renderTable(r);
         render();
     } catch (e) {
         say((e as Error).message, true);
     }
+}
+
+function renderTotals(r: Result): void {
+    const m = material(), t = totals(r, m);
+    const row = (label: string, value: string): HTMLElement[] => {
+        const a = document.createElement('span'), b = document.createElement('span');
+        a.className = 'house-control-label'; a.textContent = label; b.className = 'house-readout-value'; b.textContent = value;
+        return [a, b];
+    };
+    const len = (x: number): string => `${x.toFixed(x >= 10 ? 1 : 2)} m`;
+    $('totals').replaceChildren(
+        ...row('Sheets', `${t.sheets} × ${mm(t.sheet[0])} × ${mm(t.sheet[1])} mm`),
+        ...row('Parts use', `${(100 * t.use).toFixed(0)}% of ${t.stockArea.toFixed(t.stockArea >= 10 ? 1 : 2)} m²`),
+        ...row('Cut', len(t.cut)), ...row('Score', len(t.score)), ...row('Fold', len(t.fold)), ...row('Glue', len(t.glue)),
+    );
+    const tight = $('too-tight');
+    tight.hidden = t.tooTight.length === 0;
+    if (t.tooTight.length) tight.textContent = `${t.tooTight.length} part${t.tooTight.length > 1 ? 's bend' : ' bends'} tighter than ${m!.name.split(',')[0].toLowerCase()} takes (${mm(t.minRadius!)} mm): ${t.tooTight.map((x) => r.drawnPart[x.part] + 1).join(', ')}.`;
 }
 
 function renderTable(r: Result): void {
@@ -175,7 +243,8 @@ function renderTable(r: Result): void {
         const tr = document.createElement('tr');
         if (q.problem) tr.dataset.problem = 'true';
         const placed = r.sheets.placed.find((pl) => r.drawnPart[pl.part] === i);
-        const note = q.problem ?? (placed?.oversize ? 'Larger than the sheet.' : '');
+        const minR = material() ? safeBendRadius(material()!) : 0;
+        const note = q.problem ?? (placed?.oversize ? 'Larger than the sheet.' : (q.bendRadius ?? Infinity) < minR ? `Bends to ${mm(q.bendRadius!)} mm.` : '');
         const row = [[String(i + 1), false], [q.flat ? `${mm(q.size[0])} × ${mm(q.size[1])}` : '–', true], [q.flat ? mm(q.deviation) : '–', true], [note, false]] as const;
         for (const [k, [text, num]] of row.entries()) {
             const td = document.createElement('td');
@@ -255,7 +324,7 @@ $('export-book').addEventListener('click', () => {
         if (e.data.pdf) { download(`${baseName()}-assembly.pdf`, e.data.pdf, 'application/pdf'); say(`Assembly book: ${e.data.pages} pages.`); }
         else say(`The assembly book failed: ${e.data.error}`);
     };
-    w.postMessage({ result, title: meshName.replace(/\.[^.]+$/, '') || 'Parts' });
+    w.postMessage({ result, title: meshName.replace(/\.[^.]+$/, '') || 'Parts', material: materialSelect.value });
 });
 $('export-svg').addEventListener('click', () => {
     if (!result) return;
@@ -269,13 +338,9 @@ function open(name: string, m: TriMesh, units?: string, parts?: number, up?: 'y'
     $('file-name').textContent = name;
     if (units) $<HTMLSelectElement>('units').value = units;
     if (parts !== undefined) { const p = $<HTMLInputElement>('parts'); p.value = String(parts); p.dispatchEvent(new Event('input')); }
-    // The fitted gap starts at 2% of the model's longest side (4 mm on 200 mm).
-    if (mesh) {
-        const longest = Math.max(...bounds(mesh).size) * Number($<HTMLSelectElement>('units').value);
-        const g = $<HTMLInputElement>('fitgap');
-        g.value = String(Math.min(20, Math.max(0.5, Math.round(0.02 * longest * 2) / 2)));
-        $<HTMLOutputElement>('fitgap-out').value = `${g.value} mm`;
-    }
+    scale = 1;
+    fitGapToSize();
+    showSize();
     schedule();
 }
 
