@@ -4,8 +4,10 @@
  * Lengths are millimeters throughout (the mesh is scaled on the way in).
  */
 import { cutPath, centroid, glueRuns, seamLabels, type CutPath, type GlueLoop } from './joins';
-import { fittedCut, fittedParts } from './fitted';
+import { fittedCut, fittedParts, type NetMember } from './fitted';
 import { narrowerThan } from './narrow';
+import type { Developable } from './developable';
+import type { KernelPartInfo } from './kernelParts';
 import type { FoldLine } from './nets';
 import { packSheets, type Sheets } from './layout';
 import { bounds, topology, type MeshTopology, type TriMesh } from './mesh';
@@ -93,6 +95,12 @@ export interface PartResult {
     pieces?: number;
     /** Fitted: the tightest radius the part bends to, mm; infinite for a flat part. */
     bendRadius?: number;
+    /** Fitted: the surface the part lies on (the first piece's, in a folded net). */
+    surface?: Developable;
+    /** Fitted folded nets: each piece on its own surface, for building in the kernel. */
+    members?: NetMember[];
+    /** Fitted: the part as the kernel built it and laid it flat, once the page asks (`kernelParts.ts`). */
+    kernel?: KernelPartInfo;
     /** Fitted: left off the sheets, because it is narrower than the gap (`narrow.ts`). */
     leftOff?: boolean;
     /** Fitted: the outline's loops before thinning, for numbering the seams (`glueRuns`). */
@@ -192,7 +200,7 @@ export function run(input: TriMesh, p: Params): Result {
             for (const v of c.cut) { x0 = Math.min(x0, v[0]); y0 = Math.min(y0, v[1]); x1 = Math.max(x1, v[0]); y1 = Math.max(y1, v[1]); }
             return {
                 region: q.region, outline: q.outline, flat: q.flat, folds: [], crossings: 0, deviation: q.gap,
-                cut: { cut: c.cut, score: c.score }, size: [x1 - x0, y1 - y0], shape: q.shape, holes: q.holes, creases: q.folds, pieces: q.pieces, member: q.member, glue: q.glue, bendRadius: q.bendRadius,
+                cut: { cut: c.cut, score: c.score }, size: [x1 - x0, y1 - y0], shape: q.shape, holes: q.holes, creases: q.folds, pieces: q.pieces, member: q.member, glue: q.glue, bendRadius: q.bendRadius, surface: q.surface, members: q.members,
             };
         });
         // A part narrower than the gap stands for less than the fit already misses by: it goes last, left off the sheets.

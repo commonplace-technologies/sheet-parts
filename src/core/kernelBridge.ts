@@ -14,7 +14,7 @@
  * Lengths go to the kernel in meters (its paper output reads 1 unit as
  * 1 m) and come back in model units.
  */
-import { loadKernel, loadMesh, unfold } from '@commonplace-technologies/kernel';
+import { kernelTessellation, loadKernel, loadMesh, unfold } from '@commonplace-technologies/kernel';
 import type { Developable } from './developable';
 import { cross, dot, sub, unit, type V2, type V3 } from './vec';
 
@@ -26,6 +26,8 @@ export interface KernelPiece {
     exact: boolean;
     /** How many faces the part went to the kernel as (strips of a part that turns past half a turn). */
     strips: number;
+    /** The kernel's triangles of the face, model units, when asked for. */
+    tris?: Float32Array;
 }
 
 export type KernelResult = { ok: true; piece: KernelPiece } | { ok: false; reason: string };
@@ -177,13 +179,14 @@ function railFace(pts: V2[], s: Developable & { kind: 'cylinder' | 'cone' }, k: 
 }
 
 /** Lay a part flat through the kernel: its outline (and the same corners flat) on its surface, read as one face (or a few strips) and unfolded exactly. */
-export async function kernelPiece(loop: V3[], flat: V2[], s: Developable, metersPerUnit: number): Promise<KernelResult> {
+export async function kernelPiece(loop: V3[], flat: V2[], s: Developable, metersPerUnit: number, triangles = false): Promise<KernelResult> {
     await kernelReady();
     const made = partDocument(loop, flat, s, metersPerUnit);
     if ('reason' in made) return { ok: false, reason: made.reason };
     const k = metersPerUnit;
     const loops: V2[][] = [];
     let strain = 0, exact = true;
+    const tris: number[] = [];
     for (const doc of made.docs) {
         const read = loadMesh(doc);
         if (!read.ok) return { ok: false, reason: `the kernel refused the face: ${read.error.message}` };
@@ -192,6 +195,7 @@ export async function kernelPiece(loop: V3[], flat: V2[], s: Developable, meters
         if (!piece) return { ok: false, reason: `the kernel did not lay it flat: ${laid.refused[0]?.code ?? 'no piece'}` };
         loops.push(...piece.loops.map((l) => l.map(([x, y]): V2 => [x / k, y / k])));
         strain = Math.max(strain, piece.strain); exact &&= piece.exact;
+        if (triangles) { const t = kernelTessellation(read.mesh).selectedFaceTriangles(new Set(['f'])); if (t) for (const x of t) tris.push(x / k); }
     }
-    return { ok: true, piece: { loops, strain, exact, strips: made.docs.length } };
+    return { ok: true, piece: { loops, strain, exact, strips: made.docs.length, ...(triangles ? { tris: Float32Array.from(tris) } : {}) } };
 }

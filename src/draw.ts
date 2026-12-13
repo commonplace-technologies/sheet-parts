@@ -63,7 +63,10 @@ export function partsDrawing(r: Result, minFoldDeg: number): MeshDrawing {
     r.parts.forEach((part, i) => {
         if (part.leftOff) return;
         if (part.shape) {
-            for (const [a, c, d] of part.shape) triangle(b, a, c, d);
+            // The kernel's own triangles of its exact face, once it has built the part; ours until then.
+            const kt = part.kernel?.exact ? part.kernel.tris : undefined;
+            if (kt?.length) for (let j = 0; j + 8 < kt.length; j += 9) triangle(b, [kt[j], kt[j + 1], kt[j + 2]], [kt[j + 3], kt[j + 4], kt[j + 5]], [kt[j + 6], kt[j + 7], kt[j + 8]]);
+            else for (const [a, c, d] of part.shape) triangle(b, a, c, d);
             b.faceIds.push(`part ${i + 1}`); b.faceStarts.push(b.positions.length / 3); b.faceColors.push(partColor(r.regionColor[part.region]));
             shapeLines(b, r, i, minFold);
             return;
