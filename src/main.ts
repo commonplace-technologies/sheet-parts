@@ -199,7 +199,8 @@ function showResult(r: Result, _p: Params): void {
         result = r;
         const problems = r.parts.filter((q) => q.problem).length;
         const oversize = r.sheets.placed.filter((q) => q.oversize).length;
-        const notes = [problems ? `${problems} need attention` : '', oversize ? `${oversize} larger than the sheet` : ''].filter(Boolean).join('; ');
+        const leftOff = r.parts.filter((q) => q.leftOff).length;
+        const notes = [problems ? `${problems} need attention` : '', leftOff ? `${leftOff} narrower than the gap left off` : '', oversize ? `${oversize} larger than the sheet` : ''].filter(Boolean).join('; ');
         say(`${meshName}: ${r.drawn.length} parts on ${r.sheets.count} sheet${r.sheets.count === 1 ? '' : 's'} in ${r.timeMs.toFixed(0)} ms${notes ? `; ${notes}` : ''}`, problems > 0);
         $('ro-parts').textContent = String(r.drawn.length);
         $('ro-sheets').textContent = String(r.sheets.count);
@@ -244,7 +245,7 @@ function renderTable(r: Result): void {
         if (q.problem) tr.dataset.problem = 'true';
         const placed = r.sheets.placed.find((pl) => r.drawnPart[pl.part] === i);
         const minR = material() ? safeBendRadius(material()!) : 0;
-        const note = q.problem ?? (placed?.oversize ? 'Larger than the sheet.' : (q.bendRadius ?? Infinity) < minR ? `Bends to ${mm(q.bendRadius!)} mm.` : '');
+        const note = q.problem ?? (q.leftOff ? 'Left off: narrower than the gap.' : placed?.oversize ? 'Larger than the sheet.' : (q.bendRadius ?? Infinity) < minR ? `Bends to ${mm(q.bendRadius!)} mm.` : '');
         const row = [[String(i + 1), false], [q.flat ? `${mm(q.size[0])} × ${mm(q.size[1])}` : '–', true], [q.flat ? mm(q.deviation) : '–', true], [note, false]] as const;
         for (const [k, [text, num]] of row.entries()) {
             const td = document.createElement('td');

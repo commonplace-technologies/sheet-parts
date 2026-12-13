@@ -5,6 +5,7 @@
  */
 import { cutPath, centroid, glueRuns, seamLabels, type CutPath, type GlueLoop } from './joins';
 import { fittedCut, fittedParts } from './fitted';
+import { narrowerThan } from './narrow';
 import type { FoldLine } from './nets';
 import { packSheets, type Sheets } from './layout';
 import { bounds, topology, type MeshTopology, type TriMesh } from './mesh';
@@ -92,6 +93,8 @@ export interface PartResult {
     pieces?: number;
     /** Fitted: the tightest radius the part bends to, mm; infinite for a flat part. */
     bendRadius?: number;
+    /** Fitted: left off the sheets, because it is narrower than the gap (`narrow.ts`). */
+    leftOff?: boolean;
     /** Fitted: the outline's loops before thinning, for numbering the seams (`glueRuns`). */
     glue?: GlueLoop[];
 }
@@ -192,7 +195,9 @@ export function run(input: TriMesh, p: Params): Result {
                 cut: { cut: c.cut, score: c.score }, size: [x1 - x0, y1 - y0], shape: q.shape, holes: q.holes, creases: q.folds, pieces: q.pieces, member: q.member, glue: q.glue, bendRadius: q.bendRadius,
             };
         });
-        return finish(f.regions, f.outlines, fparts, f.top);
+        // A part narrower than the gap stands for less than the fit already misses by: it goes last, left off the sheets.
+        for (const q of fparts) if (q.flat && narrowerThan([q.flat, ...(q.holes ?? [])], p.fitGap)) q.leftOff = true;
+        return finish(f.regions, f.outlines, [...fparts.filter((q) => !q.leftOff), ...fparts.filter((q) => q.leftOff)], f.top);
     }
 
     function finish(regions: Regions, outlines: Outlines, parts: PartResult[], tp: MeshTopology = top): Result {
@@ -200,7 +205,7 @@ export function run(input: TriMesh, p: Params): Result {
     const drawnPart: number[] = [];
     const drawn: SheetPart[] = [];
     parts.forEach((part, i) => {
-        if (!part.flat || !part.cut) return;
+        if (!part.flat || !part.cut || part.leftOff) return;
         const minFold = (p.minFoldDeg * Math.PI) / 180;
         const lines = (sign: number): [V2, V2][] => [
             ...part.folds.filter((f) => f.angle * sign > minFold).map((f): [V2, V2] => [part.flat![f.a], part.flat![f.b]]),
