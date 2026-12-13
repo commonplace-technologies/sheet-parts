@@ -15,6 +15,7 @@
     "corpus:sweep": "CORPUS_SUITE=sweep vitest run --config corpus/vitest.config.ts",
     "corpus:charts": "CORPUS_SUITE=charts vitest run --config corpus/vitest.config.ts",
     "corpus:kernel": "CORPUS_SUITE=kernel vitest run --config corpus/vitest.config.ts",
+    "corpus:weld": "CORPUS_SUITE=weld vitest run --config corpus/vitest.config.ts",
     "corpus:compare": "CORPUS_SUITE=compare vitest run --config corpus/vitest.config.ts && node corpus/render.mjs && node corpus/sheets-png.cjs && node corpus/compare-page.mjs"
   },
   "dependencies": {
