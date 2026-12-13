@@ -16,7 +16,7 @@
  * Clusters never merge across a sharp or open edge.
  */
 import { liesFlat } from './develop';
-import { distanceTo, fitDevelopable, misfacing, type Fit, type Patch } from './developable';
+import { distanceTo, fitDevelopable, KERNEL_FIT, misfacing, type Fit, type Patch } from './developable';
 import { triNormal, vtx, type MeshTopology } from './mesh';
 import type { Regions } from './regions';
 import type { V3 } from './vec';
@@ -115,6 +115,11 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
     // 2. Merge greedily by the union's gap.
     const alive = tris.map((t) => t.length > 0);
     const stamp = new Int32Array(count);
+    const meshOf = (ts: number[]): { points: V3[]; triangles: [number, number, number][] } => {
+        const at = new Map<number, number>(), points: V3[] = [];
+        const id = (v: number): number => { let i = at.get(v); if (i === undefined) { i = points.length; at.set(v, i); points.push(vtx(m, v)); } return i; };
+        return { points, triangles: ts.map((t): [number, number, number] => [id(m.tri[3 * t]), id(m.tri[3 * t + 1]), id(m.tri[3 * t + 2])]) };
+    };
     const patchOf = (ts: number[], limit = maxSample): Patch => {
         const seen = new Set<number>();
         for (const t of ts) for (let k = 0; k < 3; k++) seen.add(m.tri[3 * t + k]);
@@ -130,6 +135,7 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
                 return [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3];
             }),
             areas: sample.map((t) => top.area[t]),
+            ...(KERNEL_FIT.on ? { mesh: meshOf(sample) } : {}),
         };
     };
     /** Fit on a sample, but measure the gap at every vertex, so large charts are held to it too. */

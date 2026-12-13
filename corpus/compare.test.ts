@@ -10,7 +10,11 @@ import path from 'node:path';
 import { describe, it } from 'vitest';
 import { sheetSvg } from '../src/core/export';
 import { DEFAULTS, run, type Result } from '../src/core/pipeline';
+import { KERNEL_FIT } from '../src/core/developable';
 import { CASES, here, scaled } from './cases';
+
+// `KERNEL_FIT=1` fits with the kernel's fitter (kernel-stl `fitSurface`) instead of ours.
+KERNEL_FIT.on = process.env.KERNEL_FIT === '1';
 
 const GAP = 4;
 const outDir = path.join(here, 'out', 'compare');
