@@ -61,6 +61,7 @@ export function partsDrawing(r: Result, minFoldDeg: number): MeshDrawing {
     const b = start();
     const minFold = (minFoldDeg * Math.PI) / 180;
     r.parts.forEach((part, i) => {
+        if (part.leftOff) return;
         if (part.shape) {
             for (const [a, c, d] of part.shape) triangle(b, a, c, d);
             b.faceIds.push(`part ${i + 1}`); b.faceStarts.push(b.positions.length / 3); b.faceColors.push(partColor(r.regionColor[part.region]));
