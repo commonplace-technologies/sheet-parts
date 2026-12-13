@@ -6,6 +6,7 @@
  */
 import { kernelPiece, kernelReady } from './kernelBridge';
 import type { PartResult } from './pipeline';
+import { vtx, type MeshTopology } from './mesh';
 
 export interface KernelPartInfo {
     /** Laid flat with every length as on the surface. */
@@ -45,23 +46,24 @@ function facing(t: Float32Array, loop: [number, number, number][]): Float32Array
 }
 
 /** Every part's kernel build, in order (`undefined` for a part that is left off or has no flat). */
-export async function kernelParts(parts: PartResult[]): Promise<(KernelPartInfo | undefined)[]> {
+export async function kernelParts(parts: PartResult[], top: MeshTopology): Promise<(KernelPartInfo | undefined)[]> {
     await kernelReady();
     const out: (KernelPartInfo | undefined)[] = [];
     for (const q of parts) {
         if (!q.flat || q.leftOff || !q.surface) { out.push(undefined); continue; }
         const no = (reason: string): KernelPartInfo => ({ exact: false, strain: 0, area: 0, strips: 0, reason });
-        if (q.holes?.length || q.members?.some((m) => m.holes)) { out.push(no('it has a hole')); continue; }
         // A folded net goes piece by piece, each on its own surface; the part is exact when every piece is.
-        const pieces = q.members ?? [{ surface: q.surface, loop: q.outline.points.map((p) => p.p), flat: q.flat, holes: 0 }];
+        // A hole goes in as an inner loop: its corners on the model, from the part's unthinned loops.
+        const holes = (q.glue ?? []).slice(1).map((g) => g.v.map((v) => vtx(top.mesh, v)));
+        const pieces = q.members ?? [{ surface: q.surface, loop: q.outline.points.map((p) => p.p), flat: q.flat, holes }];
         try {
             let exact = true, strain = 0, a = 0, strips = 0, why = '';
             const tris: Float32Array[] = [];
             for (const m of pieces) {
-                const r = await kernelPiece(m.loop, m.flat, m.surface, 0.001, true);
+                const r = await kernelPiece(m.loop, m.flat, m.surface, 0.001, true, m.holes);
                 if (!r.ok) { why = pieces.length > 1 ? `a piece of its net: ${r.reason}` : r.reason; break; }
                 exact &&= r.piece.exact; strain = Math.max(strain, r.piece.strain); strips += r.piece.strips;
-                a += r.piece.loops.reduce((t, l) => t + Math.abs(area(l)), 0); // outer loops only: parts with holes are not built
+                a += r.piece.loops.reduce((t, l, i) => t + (i > 0 && m.holes.length ? -1 : 1) * Math.abs(area(l)), 0); // a holed piece is one face: its loops after the first are holes
                 if (r.piece.tris) tris.push(facing(r.piece.tris, m.loop));
             }
             if (why) { out.push(no(why)); continue; }

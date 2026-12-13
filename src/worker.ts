@@ -23,7 +23,7 @@ self.onmessage = async (e: MessageEvent<{ id: number; mesh: TriMesh; params: Par
     try {
         const t0 = performance.now();
         const { kernelParts } = await import('./core/kernelParts');
-        const kernel = await kernelParts(result.parts);
+        const kernel = await kernelParts(result.parts, result.top);
         post({ id, kernel, kernelMs: performance.now() - t0 }, kernel.flatMap((k) => (k?.tris ? [k.tris.buffer] : [])));
     } catch (err) {
         post({ id, kernelError: (err as Error).message });

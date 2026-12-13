@@ -8,7 +8,7 @@ describe('kernelParts', () => {
         const s = SAMPLES.find((x) => /tube/i.test(x.name))!;
         expect(s).toBeTruthy();
         const r = run(s.make(), { ...DEFAULTS, method: 'fitted', fitGap: 4 });
-        const k = await kernelParts(r.parts);
+        const k = await kernelParts(r.parts, r.top);
         const built = k.filter((x) => x && !x.reason);
         expect(built.length).toBeGreaterThan(0);
         for (const x of built) {
