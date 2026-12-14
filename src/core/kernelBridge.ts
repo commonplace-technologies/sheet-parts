@@ -151,7 +151,8 @@ export function partDocument(loop: V3[], flat: V2[], s: Developable, metersPerUn
     const strips = Math.max(1, Math.ceil((tMax - tMin) / ((2 * Math.PI) / 3) - 1e-9));
     const inner = holes.filter((h) => h.length >= 3);
     if (inner.length) {
-        if (strips > 1) return { reason: 'it has a hole and turns past a third of a turn' };
+        // A holed piece stays one face (strips would cut through the hole): the kernel lays a face flat up to a whole turn.
+        if (tMax - tMin >= 2 * Math.PI - 1e-6) return { reason: 'it has a hole and turns all the way round' };
         // A hole's corners in the outer loop's (angle, distance): the angle of each point about the axis, taken
         // within half a turn of the outline's middle, and its place along the generator.
         const mid = (tMin + tMax) / 2;
