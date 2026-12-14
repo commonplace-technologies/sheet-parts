@@ -71,6 +71,7 @@
               <label class="house-field" id="hinge-field"><span class="house-control-label">Shortest fold</span>
                 <span class="house-slider-row"><input id="hinge" class="house-slider" type="range" min="0" max="3" step="0.25" value="0"><output class="house-slider-readout" for="hinge" id="hinge-out">Any</output></span>
                 <span class="house-field-hint">Pieces join only along a seam at least this long, as a share of the model's size. Raise it for thick material.</span></label>
+              <label class="house-checkbox house-checkbox--compact" id="mirror-field" title="If the model is mirror symmetric (to within 1 mm), lay out one half and mirror it: parts come in mirror pairs, each pair cut from one pattern turned over. A part on the mirror plane may fold onto its twin, making one part that is its own mirror image. Seams on the plane are glued with a strip instead of a flap, so twins stay alike."><input type="checkbox" id="mirror"><span class="house-checkbox-box"></span><span>Mirror pairs</span></label>
             </div>
           </section>
           <section class="house-panel-section">

@@ -16,8 +16,9 @@ import { straightenSeams } from './straighten';
 import { fitBorders } from './borders';
 import { selfCrossings } from './unfold';
 export { projectTo };
-import { centroid, cutPath, type GlueLoop } from './joins';
-import { vtx, type MeshTopology } from './mesh';
+import { centroid, cutPath, flapOwner, type GlueLoop } from './joins';
+import { topology, vtx, type MeshTopology } from './mesh';
+import { mirrorWeld, reflect, reflectDir, type MirrorPlane } from './symmetry';
 import type { OutlinePoint, Outlines, RegionOutline, Seam } from './outline';
 import type { Regions } from './regions';
 import type { V2, V3 } from './vec';
@@ -45,6 +46,8 @@ export interface FittedPart {
     member: number[];
     /** A folded net's pieces, each on its own surface: its outline on the model (unthinned), the same corners flat, and its holes on the model. */
     members?: NetMember[];
+    /** Mirrored: per outline side, whether a slit's side carries the flap, chosen so that twins match. */
+    slitFlap?: boolean[];
 }
 
 export interface NetMember { surface: Developable; loop: V3[]; flat: V2[]; holes: V3[][] }
@@ -114,13 +117,29 @@ function traceLoops(top: MeshTopology, piece: FlatPiece, pieceOf: Int32Array): {
     return { loops, neighbor };
 }
 
-export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: number; detail: number; flapDepth: number; fold?: number; room?: V2; straighten?: boolean; borders?: boolean; slit?: boolean; features?: number; minHinge?: number }): Fitted {
+/** A developable reflected in a mirror plane. */
+function reflectSurface(pl: MirrorPlane, s: Developable): Developable {
+    if (s.kind === 'plane') { const n = reflectDir(pl, s.normal), p = reflect(pl, [s.normal[0] * s.d, s.normal[1] * s.d, s.normal[2] * s.d]); return { kind: 'plane', normal: n, d: n[0] * p[0] + n[1] * p[1] + n[2] * p[2] }; }
+    if (s.kind === 'cylinder') return { kind: 'cylinder', axis: reflectDir(pl, s.axis), center: reflect(pl, s.center), radius: s.radius };
+    return { kind: 'cone', axis: reflectDir(pl, s.axis), apex: reflect(pl, s.apex), halfAngle: s.halfAngle };
+}
+
+/**
+ * Mirroring (`symmetry.ts`): `top0` and `sharp` are one half of a mirror-symmetric model, cut on `plane`. The
+ * half is segmented, fitted and laid flat; then the half and its pieces are mirrored, so every part has a mirror
+ * twin cut from the same pattern turned over. The plane is a seam, unless `straddle`: then a part touching the
+ * plane may fold onto its twin there, making one part that is its own mirror image.
+ */
+export interface MirrorOptions { plane: MirrorPlane; straddle: boolean }
+
+export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: number; detail: number; flapDepth: number; fold?: number; room?: V2; straighten?: boolean; borders?: boolean; slit?: boolean; features?: number; minHinge?: number; mirror?: MirrorOptions }): Fitted {
     // Feature curves: a seam along a valley is wanted, along a ridge half as much. Charts grow up to them and
     // their borders settle into them.
     const feat = opts.features ? featureCurves(top0, { scale: 1.25 * opts.gap }) : undefined;
     const crease = feat && Float64Array.from(feat.edge, (s) => opts.features! * (s < 0 ? -s : 0.5 * s));
     const seamCost = crease && Float64Array.from(crease, (w) => 1 - w);
     const charts = developableCharts(top0, sharp, { gap: opts.gap, crease });
+    const fits = charts.fits.slice();
     const curveKey = new Set<number>();
     if (feat) for (let h = 0; h < feat.edge.length; h++) if (feat.edge[h]) {
         const a = top0.mesh.tri[h], b = top0.mesh.tri[3 * Math.floor(h / 3) + (h % 3 + 1) % 3];
@@ -130,23 +149,51 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
     if (opts.borders !== false) {
         const chartRegion = new Int32Array(charts.count);
         for (let t = 0; t < top0.nT; t++) chartRegion[charts.of[t]] = sharp.of[t];
-        charts.of = fitBorders(top0, charts.of, charts.count, (c) => charts.fits[c].surface, { gap: opts.gap, chartRegion, triRegion: sharp.of, seamCost });
+        charts.of = fitBorders(top0, charts.of, charts.count, (c) => fits[c].surface, { gap: opts.gap, chartRegion, triRegion: sharp.of, seamCost });
     }
     // Seams cut straight through the triangles they cross, where both sides stay within the gap.
     let top = top0;
     if (opts.straighten !== false) {
         const region = new Int32Array(charts.count);
         for (let t = 0; t < top0.nT; t++) region[charts.of[t]] = sharp.of[t];
-        const st = straightenSeams(top0, charts.of, (c) => charts.fits[c].surface, opts.gap, (a, b) => region[a] === region[b],
+        const st = straightenSeams(top0, charts.of, (c) => fits[c].surface, opts.gap, (a, b) => region[a] === region[b],
             feat ? (a, b) => curveKey.has(Math.min(a, b) * top0.nV + Math.max(a, b)) : undefined);
         top = st.top; charts.of = st.of;
     }
     // A chart that wraps its axis is slit open along one straight generator.
-    if (opts.slit !== false) { const sl = slitStraight(top, charts.of, charts.count, (c) => charts.fits[c].surface); top = sl.top; charts.of = sl.of; }
+    if (opts.slit !== false) { const sl = slitStraight(top, charts.of, charts.count, (c) => fits[c].surface); top = sl.top; charts.of = sl.of; }
     const byChart: number[][] = Array.from({ length: charts.count }, () => []);
     for (let t = 0; t < top.nT; t++) byChart[charts.of[t]].push(t);
     let pieces: { piece: FlatPiece; chart: number; gap: number; folds: FoldLine[]; count: number }[] = [];
-    for (let c = 0; c < charts.count; c++) for (const piece of developChart(top, byChart[c], charts.fits[c].surface)) pieces.push({ piece, chart: c, gap: charts.fits[c].gap, folds: [], count: 1 });
+    for (let c = 0; c < charts.count; c++) for (const piece of developChart(top, byChart[c], fits[c].surface)) pieces.push({ piece, chart: c, gap: fits[c].gap, folds: [], count: 1 });
+    // Mirrored: the half and its pieces, and their mirror images, as one model.
+    let half = -1, canon: Int32Array | undefined, halfTris = 0;
+    if (opts.mirror) {
+        const pl = opts.mirror.plane, nT = top.nT, nC = charts.count;
+        const w = mirrorWeld(top.mesh, pl, 1e-9 * top.mesh.pos.reduce((a, x) => Math.max(a, Math.abs(x)), 1));
+        const tv = w.twinVertex;
+        canon = new Int32Array(w.mesh.pos.length / 3).map((_, i) => i);
+        tv.forEach((v2, v) => { canon![v2] = v; });
+        halfTris = nT;
+        top = topology(w.mesh);
+        const chartOf = new Int32Array(2 * nT);
+        chartOf.set(charts.of);
+        for (let t = 0; t < nT; t++) chartOf[nT + t] = charts.of[t] + nC;
+        charts.of = chartOf;
+        for (let c = 0; c < nC; c++) fits.push({ surface: reflectSurface(pl, fits[c].surface), gap: fits[c].gap });
+        // Triangle (a, b, c) mirrors to (a', c', b'): corners 1 and 2 swap, and so do sides 0 (a→b) and 2 (c→a).
+        const twins = pieces.map(({ piece, chart, gap }) => ({
+            piece: {
+                tris: piece.tris.map((t) => t + nT),
+                corners: piece.tris.flatMap((_, i) => [0, 2, 1].map((k): V2 => [-piece.corners[3 * i + k][0], piece.corners[3 * i + k][1]])),
+                outline: piece.tris.flatMap((_, i) => [2, 1, 0].map((k) => piece.outline[3 * i + k])),
+                seams: piece.seams.map(([a, b]): [number, number] => [tv[a], tv[b]]),
+            },
+            chart: chart + nC, gap, folds: [] as FoldLine[], count: 1,
+        }));
+        half = pieces.length;
+        pieces = [...pieces, ...twins];
+    }
     let of: Int32Array = new Int32Array(top.nT);
     pieces.forEach(({ piece }, r) => { for (const t of piece.tris) of[t] = r; });
     // Each triangle's developable piece, before pieces join into nets: a fold runs where two meet.
@@ -154,7 +201,12 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
     const singles = pieces;
     // Folded nets: neighbours whose seam lies flat alike stay joined, with a fold line between them.
     if (opts.fold && opts.fold > 0) {
-        const { nets, netOf } = foldedNets(top, pieces.map((q) => q.piece), of, opts.fold, opts.room, opts.minHinge);
+        // Mirrored: a seam folds only with its mirror image's; a seam on the plane only if straddling, run by run.
+        const cross = (a: number, b: number): boolean => (a < half) !== (b < half);
+        const mirrored = half >= 0;
+        const twin = mirrored ? Int32Array.from(pieces, (_, i) => (i < half ? i + half : i - half)) : undefined;
+        const { nets, netOf } = foldedNets(top, pieces.map((q) => q.piece), of, opts.fold, opts.room, opts.minHinge,
+            mirrored ? (a, b) => (!cross(a, b) ? 0 : opts.mirror!.straddle ? 0 : undefined) : undefined, mirrored ? cross : undefined, twin);
         pieces = nets.map((n) => ({
             piece: n.piece, chart: pieces[n.members[0]].chart, gap: Math.max(...n.members.map((x) => pieces[x].gap)), folds: n.folds, count: n.members.length,
         }));
@@ -174,7 +226,7 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
     const parts: FittedPart[] = [];
     const outlines: RegionOutline[] = [];
     pieces.forEach(({ piece, chart, gap, folds, count }, r) => {
-        const surface = charts.fits[chart].surface;
+        const surface = fits[chart].surface;
         const { loops } = traceLoops(top, piece, of);
         // Outer loop: the largest; lay it counterclockwise (outside up), mirroring the piece if need be.
         loops.sort((a, b) => Math.abs(area2(b.flat)) - Math.abs(area2(a.flat)));
@@ -214,7 +266,7 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
             const v = m.tri[3 * t + k], c = charts.of[t];
             let e = places.get(v);
             if (!e) places.set(v, (e = new Map()));
-            if (!e.has(c)) e.set(c, projectTo(charts.fits[c].surface, vtx(m, v)));
+            if (!e.has(c)) e.set(c, projectTo(fits[c].surface, vtx(m, v)));
         }
         const at = (v: number): V3 => {
             const qs = [...places.get(v)!.values()];
@@ -225,7 +277,7 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
         // The tightest bend: each triangle's corners on its own chart's surface.
         let bendRadius = Infinity;
         for (const t of piece.tris) {
-            const sf = charts.fits[charts.of[t]].surface;
+            const sf = fits[charts.of[t]].surface;
             if (sf.kind === 'plane') continue;
             for (let k = 0; k < 3; k++) bendRadius = Math.min(bendRadius, bendRadiusAt(sf, vtx(m, m.tri[3 * t + k])));
         }
@@ -233,15 +285,36 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
         if (count > 1) {
             members = [...new Set(piece.tris.map((t) => member[t]))].map((mi) => {
                 const ls = traceLoops(top, singles[mi].piece, member).loops.sort((a, b) => Math.abs(area2(b.flat)) - Math.abs(area2(a.flat)));
-                return { surface: charts.fits[singles[mi].chart].surface, loop: ls[0].verts.map((v) => vtx(top.mesh, v)), flat: ls[0].flat, holes: ls.slice(1).map((l) => l.verts.map((v) => vtx(top.mesh, v))) };
+                return { surface: fits[singles[mi].chart].surface, loop: ls[0].verts.map((v) => vtx(top.mesh, v)), flat: ls[0].flat, holes: ls.slice(1).map((l) => l.verts.map((v) => vtx(top.mesh, v))) };
             });
         }
-        parts.push({ members, region: r, outline, glue, bendRadius, flat: outer.flat, holes: thinned.slice(1).map((l) => l.flat), surface, gap, shape, folds: folds.map((f) => ({ a: fix(f.a), b: fix(f.b), angle: f.angle })), pieces: count, member: piece.tris.map((t) => member[t]) });
+        // Mirrored: a slit's flap goes on the side that runs one way along the half's vertices, the other way on the
+        // mirror half, so a part and its twin put it on mirrored sides.
+        let slitFlap: boolean[] | undefined;
+        if (canon) {
+            const flip = piece.tris[0] >= halfTris, n = points.length;
+            slitFlap = points.map((q, i) => (canon![q.v] < canon![points[(i + 1) % n].v]) !== flip);
+        }
+        parts.push({ slitFlap, members, region: r, outline, glue, bendRadius, flat: outer.flat, holes: thinned.slice(1).map((l) => l.flat), surface, gap, shape, folds: folds.map((f) => ({ a: fix(f.a), b: fix(f.b), angle: f.angle })), pieces: count, member: piece.tris.map((t) => member[t]) });
     });
+    // Mirrored: a seam's twin puts its flap on the twin of the part that has it, so twins cut alike. A seam
+    // between a part and its own twin lies on the plane: neither side has a flap (a strip glues it, `pipeline.ts`).
+    if (half >= 0) {
+        const nT = top.nT / 2, twinRegion = new Int32Array(pieces.length);
+        for (let r = 0; r < pieces.length; r++) { const t = pieces[r].piece.tris[0]; twinRegion[r] = of[t < nT ? t + nT : t - nT]; }
+        for (const sm of seams) {
+            if (sm.owner !== undefined || sm.regions[0] === sm.regions[1]) continue;
+            const [a, b] = sm.regions;
+            if (twinRegion[a] === b) { sm.owner = -1; continue; }
+            sm.owner = flapOwner(sm, a) ? a : b;
+            const tw = seamOf.get(`${Math.min(twinRegion[a], twinRegion[b])}:${Math.max(twinRegion[a], twinRegion[b])}`);
+            if (tw !== undefined && seams[tw] !== sm) seams[tw].owner = twinRegion[sm.owner];
+        }
+    }
     return { top, regions, outlines: { regions: outlines, seams, tolerance: opts.detail }, parts };
 }
 
 /** The cut path of a fitted part: its outer outline with glue flaps (`joins.ts`). */
 export function fittedCut(part: FittedPart, seams: Seam[], flapDepth: number) {
-    return { ...cutPath(part.flat, part.outline.points.map((q) => q.seam), seams, part.region, { flapDepth }), labelAt: centroid(part.flat) };
+    return { ...cutPath(part.flat, part.outline.points.map((q) => q.seam), seams, part.region, { flapDepth, slitFlap: part.slitFlap }), labelAt: centroid(part.flat) };
 }

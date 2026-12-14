@@ -94,6 +94,19 @@ name shown on the page comes from one place, `src/core/method.ts`.
    score, fold and glue (`src/core/totals.ts`); the book's cover repeats
    them.
 
+10. **Mirror (fitted parts, off by default).** *Mirror pairs* finds the plane the
+   model is most nearly mirror symmetric about (`src/core/symmetry.ts`:
+   candidate planes through the centre refined by iterated closest points)
+   and, if the model differs from its mirror image by at most 1 mm (95th
+   percentile), segments, fits and lays flat one half, then mirrors it: parts
+   come in mirror pairs, each pair cut from one pattern turned over, with
+   flaps on mirrored sides. A part on the plane may fold onto its twin there,
+   making one part that is its own mirror image. A seam left on the plane
+   between twins gets no flap: a glue strip (a sheet item numbered with the
+   seam, scored down the middle) goes under it, so the twins stay alike.
+   `npm run corpus:mirror` measures parts, distinct patterns
+   (`src/core/patterns.ts`) and time with and without it.
+
 The steps are in `src/core/`; the page draws them with the house's 3D View
 (`vendor/design-system/view3d/`, through `src/view/view.ts`), in the house
 style vendored verbatim in `vendor/design-system/`. `src/core/sheetParts.test.ts` checks the dynamic program against

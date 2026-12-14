@@ -88,7 +88,7 @@ materialSelect.addEventListener('change', () => {
     }
     schedule();
 });
-for (const id of ['units', 'sheet', 'autosplit', 'fold', 'kernelfit']) $(id).addEventListener('change', () => {
+for (const id of ['units', 'sheet', 'autosplit', 'fold', 'kernelfit', 'mirror']) $(id).addEventListener('change', () => {
     fitNext = id === 'units';
     if (id === 'units') { scale = 1; fitGapToSize(); }
     if (id === 'fold') methodControls();
@@ -126,6 +126,7 @@ function methodControls(): void {
     $('kernelfit-field').hidden = !fitted;
     $('crease-field').hidden = !fitted;
     $('hinge-field').hidden = !fitted || !$<HTMLInputElement>('fold').checked;
+    $('mirror-field').hidden = !fitted;
 }
 $('method').addEventListener('change', () => { methodControls(); schedule(); });
 methodControls();
@@ -153,6 +154,7 @@ function params(): Params {
         fitKernel: $<HTMLInputElement>('kernelfit').checked,
         fitFold: $<HTMLInputElement>('fold').checked ? 0.5 : 0,
         fitHinge: Number($<HTMLInputElement>('hinge').value) / 100,
+        mirror: $<HTMLInputElement>('mirror').checked ? 'straddle' : 'off',
     };
 }
 
@@ -206,7 +208,8 @@ function showResult(r: Result, _p: Params): void {
         const problems = r.parts.filter((q) => q.problem).length;
         const oversize = r.sheets.placed.filter((q) => q.oversize).length;
         const leftOff = r.parts.filter((q) => q.leftOff).length;
-        const notes = [problems ? `${problems} need attention` : '', leftOff ? `${leftOff} narrower than the gap left off` : '', oversize ? `${oversize} larger than the sheet` : ''].filter(Boolean).join('; ');
+        const mirrored = r.mirror ? (r.mirror.used ? `mirrored (the halves differ by ${r.mirror.p95.toFixed(1)} mm at most, 95% of the surface)` : `not mirrored: the halves differ by ${r.mirror.p95.toFixed(1)} mm`) : '';
+        const notes = [mirrored, problems ? `${problems} need attention` : '', leftOff ? `${leftOff} narrower than the gap left off` : '', oversize ? `${oversize} larger than the sheet` : ''].filter(Boolean).join('; ');
         say(`${meshName}: ${r.drawn.length} parts on ${r.sheets.count} sheet${r.sheets.count === 1 ? '' : 's'} in ${r.timeMs.toFixed(0)} ms${notes ? `; ${notes}` : ''}`, problems > 0);
         $('ro-parts').textContent = String(r.drawn.length);
         $('ro-sheets').textContent = String(r.sheets.count);
@@ -300,7 +303,7 @@ function render(): void {
     if (flat) {
         flatPane.replaceChildren(...Array.from({ length: r.sheets.count }, (_, s) => {
             const fig = document.createElement('figure');
-            fig.innerHTML = sheetSvg(r.drawn, r.sheets, s, false);
+            fig.innerHTML = sheetSvg(r.sheetParts, r.sheets, s, false);
             const cap = document.createElement('figcaption');
             const n = r.sheets.placed.filter((pl) => pl.sheet === s).length;
             cap.textContent = `Sheet ${s + 1} of ${r.sheets.count}: ${n} part${n === 1 ? '' : 's'}, ${r.sheets.width} × ${r.sheets.height} mm`;
@@ -338,12 +341,12 @@ const baseName = (): string => (meshName.replace(/\.[^.]+$/, '') || 'parts').rep
 $('export-dxf').addEventListener('click', async () => {
     if (!result) return;
     const r = result, { toDxfKernel } = await import('./core/dxfKernel');
-    download(`${baseName()}-sheets.dxf`, toDxfKernel(r.drawn, r.sheets, 50), 'application/dxf');
+    download(`${baseName()}-sheets.dxf`, toDxfKernel(r.sheetParts, r.sheets, 50), 'application/dxf');
 });
 $('export-pdf').addEventListener('click', async () => {
     if (!result) return;
     const r = result, [{ paperPagesPDF }, { sheetPages }] = await Promise.all([import('@commonplace-technologies/kernel'), import('./core/sheetPages')]);
-    const pdf = paperPagesPDF(sheetPages(r.drawn, r.sheets), `${baseName()} · sheets`);
+    const pdf = paperPagesPDF(sheetPages(r.sheetParts, r.sheets), `${baseName()} · sheets`);
     download(`${baseName()}-sheets.pdf`, Uint8Array.from(pdf, (c) => c.charCodeAt(0)), 'application/pdf');
 });
 $('export-book').addEventListener('click', () => {
@@ -362,7 +365,7 @@ $('export-book').addEventListener('click', () => {
 $('export-svg').addEventListener('click', async () => {
     if (!result) return;
     const r = result, [{ paperPageSVG }, { sheetPages }] = await Promise.all([import('@commonplace-technologies/kernel'), import('./core/sheetPages')]);
-    sheetPages(r.drawn, r.sheets).forEach((page, s) => download(`${baseName()}-sheet-${s + 1}.svg`, paperPageSVG(page), 'image/svg+xml'));
+    sheetPages(r.sheetParts, r.sheets).forEach((page, s) => download(`${baseName()}-sheet-${s + 1}.svg`, paperPageSVG(page), 'image/svg+xml'));
 });
 
 function open(name: string, m: TriMesh, units?: string, parts?: number, up?: 'y' | 'z'): void {
