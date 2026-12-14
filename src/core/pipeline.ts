@@ -6,6 +6,7 @@
 import { KERNEL_FIT } from './developable';
 import { cutPath, centroid, glueRuns, seamLabels, type CutPath, type GlueLoop } from './joins';
 import { fittedCut, fittedParts, type NetMember } from './fitted';
+import { findMirror, halfMesh, type Mirror } from './symmetry';
 import { narrowerThan } from './narrow';
 import type { Developable } from './developable';
 import type { KernelPartInfo } from './kernelParts';
@@ -63,12 +64,19 @@ export interface Params {
     fitFold: number;
     /** Fitted method: the shortest seam a fold may join, as a fraction of the model's diagonal; 0 for no floor. */
     fitHinge: number;
+    /**
+     * Fitted method: solve half a mirror-symmetric model and mirror it (`symmetry.ts`), so parts come in mirror pairs.
+     * 'seam': the mirror plane is a seam; 'straddle': a part may fold onto its twin across the plane. Off by default.
+     */
+    mirror?: 'off' | 'seam' | 'straddle';
+    /** Mirroring: the most the model may differ from its mirror image (95th percentile), model units after `unit`. */
+    mirrorTol?: number;
 }
 
 export const DEFAULTS: Params = {
     unit: 1, sharpDeg: 30, targetParts: 0, flex: 0.5, detail: 0.004, maxPoints: 60,
     flapDepth: 8, minFoldDeg: 1, sheetW: 610, sheetH: 457, margin: 10, gap: 6, autoSplit: true,
-    method: 'lamina', fitGap: 4, fitKernel: true, fitFold: 0.5, fitStraight: true, fitBorders: true, fitSlit: true, fitFeatures: 0, fitHinge: 0,
+    method: 'lamina', fitGap: 4, fitKernel: true, fitFold: 0.5, fitStraight: true, fitBorders: true, fitSlit: true, fitFeatures: 0, fitHinge: 0, mirror: 'off', mirrorTol: 1,
 };
 
 export interface PartResult {
@@ -135,6 +143,8 @@ export interface Result {
     joins: Join[];
     diagonal: number;
     timeMs: number;
+    /** Mirroring asked: the plane found, how far the model is from symmetric about it, and whether it was used. */
+    mirror?: Mirror & { used: boolean };
 }
 
 export function scaleMesh(mesh: TriMesh, s: number): TriMesh {
@@ -196,7 +206,17 @@ export function run(input: TriMesh, p: Params): Result {
 
     function runFitted(): Result {
         KERNEL_FIT.on = !!p.fitKernel;
-        const f = fittedParts(top, sharp, { gap: p.fitGap, detail: p.detail * diag, flapDepth: p.flapDepth, fold: p.fitFold, straighten: p.fitStraight, borders: p.fitBorders, slit: p.fitSlit, features: p.fitFeatures, minHinge: p.fitHinge * diag,
+        // Mirroring: fit one half of the model, if it is symmetric enough, and mirror the result.
+        let ftop = top, fsharp = sharp, mirror: Result['mirror'];
+        if (p.mirror && p.mirror !== 'off') {
+            const m = findMirror(mesh);
+            mirror = { ...m, used: m.p95 <= (p.mirrorTol ?? 1) };
+            if (mirror.used) {
+                ftop = topology(halfMesh(mesh, m, 1e-5 * diag));
+                fsharp = mergeSmall(ftop, sharpRegions(ftop, p.sharpDeg), 0.008);
+            }
+        }
+        const f = fittedParts(ftop, fsharp, { mirror: mirror?.used ? { plane: mirror, straddle: p.mirror === 'straddle' } : undefined, gap: p.fitGap, detail: p.detail * diag, flapDepth: p.flapDepth, fold: p.fitFold, straighten: p.fitStraight, borders: p.fitBorders, slit: p.fitSlit, features: p.fitFeatures, minHinge: p.fitHinge * diag,
             room: [p.sheetW - 2 * p.margin - 2 * p.flapDepth, p.sheetH - 2 * p.margin - 2 * p.flapDepth] });
         const fparts: PartResult[] = f.parts.map((q) => {
             const c = fittedCut(q, f.outlines.seams, p.flapDepth);
@@ -209,7 +229,8 @@ export function run(input: TriMesh, p: Params): Result {
         });
         // A part narrower than the gap stands for less than the fit already misses by: it goes last, left off the sheets.
         for (const q of fparts) if (q.flat && narrowerThan([q.flat, ...(q.holes ?? [])], p.fitGap)) q.leftOff = true;
-        return finish(f.regions, f.outlines, [...fparts.filter((q) => !q.leftOff), ...fparts.filter((q) => q.leftOff)], f.top);
+        const r = finish(f.regions, f.outlines, [...fparts.filter((q) => !q.leftOff), ...fparts.filter((q) => q.leftOff)], f.top);
+        return mirror ? { ...r, mirror } : r;
     }
 
     function finish(regions: Regions, outlines: Outlines, parts: PartResult[], tp: MeshTopology = top): Result {

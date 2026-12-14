@@ -9,7 +9,7 @@
  * the net too big for the sheet, is skipped.
  */
 import { overlaps, type FlatPiece } from './develop';
-import { vtx, type MeshTopology } from './mesh';
+import { heNext, vtx, type MeshTopology } from './mesh';
 import { cross, dot, sub, unit, type V2, type V3 } from './vec';
 
 export interface FoldLine {
@@ -67,14 +67,23 @@ function fitsIn(pts: V2[], w: number, h: number): boolean {
     return false;
 }
 
+/** Whether a fold's corners are welded to their mean place (`weld` in `foldedNets`); off is the net as before. */
+export const SHARED_CORNERS = { on: true };
+
 /** The shortest seam two pieces fold along, as a fraction of the smaller piece's size (the square root of its area). */
 const HINGE = 0.25;
 
 /**
  * `room`: the largest net, w × h (a sheet less its margins and flaps); a join that would not fit is skipped.
  * `minHinge`: no seam shorter than this is folded, whatever the pieces' size (a setting, default 0; ADR-138 Q4).
+ * `rank`: which seams may fold, and in what order: seams of lower rank are tried first (longest first within a
+ * rank); undefined means never. Mirrored models (`symmetry.ts`) fold each half alike, then across the plane.
+ * `byRun`: pairs of pieces whose shared sides fold run by run (each connected run of sides on its own), not
+ * all at once: a half that touches its mirror image along two runs folds onto it along one.
+ * `twin`: each piece's mirror image; a seam folds only together with its mirror image's seam.
  */
-export function foldedNets(top: MeshTopology, pieces: FlatPiece[], pieceOf: Int32Array, tol: number, room: V2 = [Infinity, Infinity], minHinge = 0): { nets: Net[]; netOf: Int32Array } {
+export function foldedNets(top: MeshTopology, pieces: FlatPiece[], pieceOf: Int32Array, tol: number, room: V2 = [Infinity, Infinity], minHinge = 0,
+    rank?: (a: number, b: number) => number | undefined, byRun?: (a: number, b: number) => boolean, twin?: Int32Array): { nets: Net[]; netOf: Int32Array } {
     const m = top.mesh;
     const idx = new Int32Array(top.nT);
     pieces.forEach((p) => p.tris.forEach((t, i) => { idx[t] = i; }));
@@ -88,8 +97,8 @@ export function foldedNets(top: MeshTopology, pieces: FlatPiece[], pieceOf: Int3
         return { m: a < 0, c: 1, s: 0, t: [0, 0] };
     });
     // The sides each pair of pieces shares: (piece a's triangle side, piece b's), and their length.
-    interface Pair { a: number; b: number; sides: [number, number][]; len: number }
-    const pairs = new Map<string, Pair>();
+    interface Pair { a: number; b: number; key: string; sides: [number, number][]; halfEdges: number[]; len: number }
+    let pairs = new Map<string, Pair>();
     for (let t = 0; t < top.nT; t++) for (let k = 0; k < 3; k++) {
         const tw = top.twin[3 * t + k];
         if (tw < 0) continue;
@@ -97,10 +106,39 @@ export function foldedNets(top: MeshTopology, pieces: FlatPiece[], pieceOf: Int3
         if (A >= B) continue;
         const key = `${A}:${B}`;
         let e = pairs.get(key);
-        if (!e) pairs.set(key, (e = { a: A, b: B, sides: [], len: 0 }));
+        if (!e) pairs.set(key, (e = { a: A, b: B, key, sides: [], halfEdges: [], len: 0 }));
         e.sides.push([3 * idx[t] + k, 3 * idx[u] + (tw % 3)]);
+        e.halfEdges.push(3 * t + k, tw);
         e.len += Math.hypot(...(sub(vtx(m, m.tri[3 * t + (k + 1) % 3]), vtx(m, m.tri[3 * t + k])) as [number, number, number]));
     }
+    if (byRun) {
+        const split = new Map<string, Pair>();
+        for (const e of pairs.values()) {
+            if (!byRun(e.a, e.b)) { split.set(e.key, e); continue; }
+            // Runs: sides joined where they share a mesh vertex.
+            const n = e.sides.length, par = Array.from({ length: n }, (_, i) => i);
+            const root = (x: number): number => (par[x] === x ? x : (par[x] = root(par[x])));
+            const at = new Map<number, number>();
+            for (let i = 0; i < n; i++) for (const v of [m.tri[e.halfEdges[2 * i]], m.tri[heNext(e.halfEdges[2 * i])]]) {
+                const j = at.get(v);
+                if (j === undefined) at.set(v, i); else par[root(i)] = root(j);
+            }
+            const runs = new Map<number, Pair>();
+            for (let i = 0; i < n; i++) {
+                const r = root(i);
+                let q = runs.get(r);
+                if (!q) runs.set(r, (q = { a: e.a, b: e.b, key: `${e.key}:${runs.size}`, sides: [], halfEdges: [], len: 0 }));
+                q.sides.push(e.sides[i]); q.halfEdges.push(e.halfEdges[2 * i], e.halfEdges[2 * i + 1]);
+                const h = e.halfEdges[2 * i];
+                q.len += Math.hypot(...(sub(vtx(m, m.tri[heNext(h)]), vtx(m, m.tri[h])) as [number, number, number]));
+            }
+            for (const q of runs.values()) split.set(q.key, q);
+        }
+        pairs = split;
+    }
+    // Which pair (or run) each shared half-edge belongs to.
+    const pairOfHalfEdge = new Map<number, string>();
+    for (const e of pairs.values()) for (const h of e.halfEdges) pairOfHalfEdge.set(h, e.key);
     // A side's two flat ends in its piece's frame, and the matching ends across the seam.
     const ends = (pa: number, sa: number, pb: number, sb: number, fa: Frame, fb: Frame): { from: V2[]; to: V2[] } => {
         const A = pieces[pa], B = pieces[pb], ia = Math.floor(sa / 3), ka = sa % 3, ib = Math.floor(sb / 3), kb = sb % 3;
@@ -123,7 +161,10 @@ export function foldedNets(top: MeshTopology, pieces: FlatPiece[], pieceOf: Int3
         }
         return Math.sqrt(a);
     });
-    const candidates = [...pairs.values()].filter((e) => e.len >= Math.max(minHinge, HINGE * Math.min(size[e.a], size[e.b]))).filter((e) => { const q = seamPoints(e, frames[e.a], frames[e.b]); return fit(q.from, q.to).miss <= tol; }).sort((x, y) => y.len - x.len);
+    const rankOf = (e: Pair): number | undefined => (rank ? rank(e.a, e.b) : 0);
+    const candidates = [...pairs.values()].filter((e) => rankOf(e) !== undefined)
+        .filter((e) => e.len >= Math.max(minHinge, HINGE * Math.min(size[e.a], size[e.b]))).filter((e) => { const q = seamPoints(e, frames[e.a], frames[e.b]); return fit(q.from, q.to).miss <= tol; })
+        .sort((x, y) => rankOf(x)! - rankOf(y)! || y.len - x.len);
 
     const parent = pieces.map((_, i) => i);
     const find = (x: number): number => (parent[x] === x ? x : (parent[x] = find(parent[x])));
@@ -131,37 +172,87 @@ export function foldedNets(top: MeshTopology, pieces: FlatPiece[], pieceOf: Int3
     const joined = new Set<string>();
     /** A net laid out: all its triangles' corners in their frames, and which sides are its cut edge. */
     const layout = (list: number[], fr: (p: number) => Frame, join: Set<string>): { corners: V2[]; outline: boolean[] } => {
-        const inNet = new Set(list), corners: V2[] = [], outline: boolean[] = [];
+        const inNet = new Set(list), corners: V2[] = [], outline: boolean[] = [], base = new Map<number, number>();
         for (const p of list) {
             const P = pieces[p], f = fr(p);
+            base.set(p, corners.length);
             for (let i = 0; i < P.tris.length; i++) for (let k = 0; k < 3; k++) {
                 corners.push(apply(f, P.corners[3 * i + k]));
                 let out = P.outline[3 * i + k];
                 if (out) {
                     const tw = top.twin[3 * P.tris[i] + k], q = tw < 0 ? -1 : pieceOf[Math.floor(tw / 3)];
-                    if (q >= 0 && q !== p && inNet.has(q) && join.has(`${Math.min(p, q)}:${Math.max(p, q)}`)) out = false;
+                    if (q >= 0 && q !== p && inNet.has(q) && join.has(pairOfHalfEdge.get(3 * P.tris[i] + k) ?? '')) out = false;
                 }
                 outline.push(out);
             }
         }
+        if (SHARED_CORNERS.on && list.length > 1) weld(list, base, corners, join);
         return { corners, outline };
     };
-    for (const e of candidates) {
+    /**
+     * A folded seam's two sides meet within the fold's miss, not exactly: each corner on a fold goes to the mean of
+     * its places in the pieces either side, so the net's outline does not cross itself by that miss where it
+     * leaves the fold.
+     */
+    const weld = (list: number[], base: Map<number, number>, corners: V2[], join: Set<string>): void => {
+        const par = new Int32Array(corners.length).map((_, i) => i);
+        const root = (x: number): number => { while (par[x] !== x) x = par[x] = par[par[x]]; return x; };
+        const link = (a: number, b: number): void => { par[root(a)] = root(b); };
+        let touched = false;
+        for (const e of pairs.values()) {
+            if (!join.has(e.key) || !base.has(e.a) || !base.has(e.b)) continue;
+            const A = base.get(e.a)!, B = base.get(e.b)!;
+            for (const [sa, sb] of e.sides) {
+                const ia = Math.floor(sa / 3), ka = sa % 3, ib = Math.floor(sb / 3), kb = sb % 3;
+                link(A + 3 * ia + ka, B + 3 * ib + (kb + 1) % 3);
+                link(A + 3 * ia + (ka + 1) % 3, B + 3 * ib + kb);
+                touched = true;
+            }
+        }
+        if (!touched) return;
+        // Within a piece, corners of one vertex at one place move together (not across a slit, where they lie apart).
+        for (const p of list) {
+            const P = pieces[p], b = base.get(p)!, first = new Map<number, number[]>();
+            for (let c = 0; c < 3 * P.tris.length; c++) {
+                const v = m.tri[3 * P.tris[Math.floor(c / 3)] + (c % 3)];
+                const l = first.get(v);
+                if (!l) { first.set(v, [c]); continue; }
+                const at = l.find((x) => Math.abs(P.corners[x][0] - P.corners[c][0]) + Math.abs(P.corners[x][1] - P.corners[c][1]) < 1e-9);
+                if (at === undefined) l.push(c); else link(b + c, b + at);
+            }
+        }
+        const sum = new Map<number, [number, number, number]>();
+        for (let i = 0; i < corners.length; i++) { const r = root(i), s = sum.get(r) ?? [0, 0, 0]; s[0] += corners[i][0]; s[1] += corners[i][1]; s[2]++; sum.set(r, s); }
+        for (let i = 0; i < corners.length; i++) { const s = sum.get(root(i))!; if (s[2] > 1) corners[i] = [s[0] / s[2], s[1] / s[2]]; }
+    };
+    /** Join along `e` if the net stays flat, uncrossed and within the sheet; whether it did. */
+    const tryJoin = (e: Pair): boolean => {
         const ra = find(e.a), rb = find(e.b);
-        if (ra === rb) continue;
+        if (ra === rb) return true;
         const q = seamPoints(e, frames[e.a], frames[e.b]);
         const r = fit(q.from, q.to);
         const moved = new Map(members[rb].map((p) => [p, compose(r, frames[p])]));
         const list = [...members[ra], ...members[rb]];
-        const key = `${e.a}:${e.b}`;
-        const join = new Set(joined).add(key);
+        const join = new Set(joined).add(e.key);
         const { corners, outline } = layout(list, (p) => moved.get(p) ?? frames[p], join);
-        if (!fitsIn(corners, room[0], room[1]) || overlaps(corners, outline)) continue;
+        if (!fitsIn(corners, room[0], room[1]) || overlaps(corners, outline)) return false;
         for (const [p, f] of moved) frames[p] = f;
-        joined.add(key);
+        joined.add(e.key);
         parent[rb] = ra;
         members[ra] = list;
         members[rb] = [];
+        return true;
+    };
+    for (const e of candidates) {
+        if (find(e.a) === find(e.b)) continue;
+        // Mirrored: a seam and its mirror image fold together or not at all, so the nets stay mirror images.
+        const e2 = twin && twin[e.a] !== e.b ? pairs.get(`${Math.min(twin[e.a], twin[e.b])}:${Math.max(twin[e.a], twin[e.b])}`) : undefined;
+        if (!e2 || e2 === e) { tryJoin(e); continue; }
+        const saved = { frames: frames.slice(), parent: parent.slice(), members: members.slice(), joined: new Set(joined) };
+        if (!tryJoin(e)) continue;
+        if (tryJoin(e2)) continue;
+        frames.splice(0, frames.length, ...saved.frames); parent.splice(0, parent.length, ...saved.parent); members.splice(0, members.length, ...saved.members);
+        joined.clear(); for (const k of saved.joined) joined.add(k);
     }
 
     const netOf = new Int32Array(top.nT);
@@ -175,7 +266,7 @@ export function foldedNets(top: MeshTopology, pieces: FlatPiece[], pieceOf: Int3
         // Fold lines: each joined seam's sides, as laid in the first piece, at the mesh's bend there.
         const folds: FoldLine[] = [];
         for (const e of pairs.values()) {
-            if (!joined.has(`${e.a}:${e.b}`) || !list.includes(e.a)) continue;
+            if (!joined.has(e.key) || !list.includes(e.a)) continue;
             for (const [sa, sb] of e.sides) {
                 const ta = pieces[e.a].tris[Math.floor(sa / 3)], tb = pieces[e.b].tris[Math.floor(sb / 3)], k = sa % 3;
                 const nrm = (t: number): V3 => { const [a, b, c] = [0, 1, 2].map((j) => vtx(m, m.tri[3 * t + j])); return unit(cross(sub(b, a), sub(c, a))); };

@@ -35,6 +35,8 @@ export interface Seam {
     regions: [number, number];
     /** Its number on the parts, from 1. */
     label: number;
+    /** The region whose side carries the glue flap, where it is set (mirrored parts); else by `joins.ts` `flapOwner`'s rule. */
+    owner?: number;
 }
 
 export interface RegionOutline {

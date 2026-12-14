@@ -88,7 +88,7 @@ materialSelect.addEventListener('change', () => {
     }
     schedule();
 });
-for (const id of ['units', 'sheet', 'autosplit', 'fold', 'kernelfit']) $(id).addEventListener('change', () => {
+for (const id of ['units', 'sheet', 'autosplit', 'fold', 'kernelfit', 'mirror']) $(id).addEventListener('change', () => {
     fitNext = id === 'units';
     if (id === 'units') { scale = 1; fitGapToSize(); }
     if (id === 'fold') methodControls();
@@ -126,6 +126,7 @@ function methodControls(): void {
     $('kernelfit-field').hidden = !fitted;
     $('crease-field').hidden = !fitted;
     $('hinge-field').hidden = !fitted || !$<HTMLInputElement>('fold').checked;
+    $('mirror-field').hidden = !fitted;
 }
 $('method').addEventListener('change', () => { methodControls(); schedule(); });
 methodControls();
@@ -153,6 +154,7 @@ function params(): Params {
         fitKernel: $<HTMLInputElement>('kernelfit').checked,
         fitFold: $<HTMLInputElement>('fold').checked ? 0.5 : 0,
         fitHinge: Number($<HTMLInputElement>('hinge').value) / 100,
+        mirror: $<HTMLSelectElement>('mirror').value as Params['mirror'],
     };
 }
 
@@ -206,7 +208,8 @@ function showResult(r: Result, _p: Params): void {
         const problems = r.parts.filter((q) => q.problem).length;
         const oversize = r.sheets.placed.filter((q) => q.oversize).length;
         const leftOff = r.parts.filter((q) => q.leftOff).length;
-        const notes = [problems ? `${problems} need attention` : '', leftOff ? `${leftOff} narrower than the gap left off` : '', oversize ? `${oversize} larger than the sheet` : ''].filter(Boolean).join('; ');
+        const mirrored = r.mirror ? (r.mirror.used ? `mirrored (the halves differ by ${r.mirror.p95.toFixed(1)} mm at most, 95% of the surface)` : `not mirrored: the halves differ by ${r.mirror.p95.toFixed(1)} mm`) : '';
+        const notes = [mirrored, problems ? `${problems} need attention` : '', leftOff ? `${leftOff} narrower than the gap left off` : '', oversize ? `${oversize} larger than the sheet` : ''].filter(Boolean).join('; ');
         say(`${meshName}: ${r.drawn.length} parts on ${r.sheets.count} sheet${r.sheets.count === 1 ? '' : 's'} in ${r.timeMs.toFixed(0)} ms${notes ? `; ${notes}` : ''}`, problems > 0);
         $('ro-parts').textContent = String(r.drawn.length);
         $('ro-sheets').textContent = String(r.sheets.count);

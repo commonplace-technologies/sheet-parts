@@ -24,6 +24,7 @@ export interface CutPath {
 export function flapOwner(seam: Seam, region: number): boolean {
     const [r, s] = seam.regions;
     if (r === s) return true;
+    if (seam.owner !== undefined) return region === seam.owner;
     const low = Math.min(r, s);
     return seam.label % 2 === 1 ? region === low : region !== low;
 }
