@@ -33,9 +33,14 @@ function signature(poly: V2[]): Sig {
             run += l; i++;
         }
     }
-    // Principal axes of the resampled points.
+    // Principal axes of the outline's area (exact, so they do not depend on where resampling starts).
     let sxx = 0, syy = 0, sxy = 0;
-    for (const [x, y] of pts) { sxx += x * x; syy += y * y; sxy += x * y; }
+    for (let k = 0; k < n; k++) {
+        const x0 = poly[k][0] - cx, y0 = poly[k][1] - cy, x1 = poly[(k + 1) % n][0] - cx, y1 = poly[(k + 1) % n][1] - cy, c = x0 * y1 - x1 * y0;
+        sxx += c * (x0 * x0 + x0 * x1 + x1 * x1); syy += c * (y0 * y0 + y0 * y1 + y1 * y1); sxy += c * (x0 * y1 + 2 * x0 * y0 + 2 * x1 * y1 + x1 * y0);
+    }
+    if (area < 0) { sxx = -sxx; syy = -syy; sxy = -sxy; }
+    sxy /= 2;
     const th = 0.5 * Math.atan2(2 * sxy, sxx - syy), c = Math.cos(th), s = Math.sin(th);
     const l1 = (sxx + syy) / 2 + Math.hypot((sxx - syy) / 2, sxy), l2 = (sxx + syy) / 2 - Math.hypot((sxx - syy) / 2, sxy);
     const turn = ([x, y]: V2): V2 => [c * x + s * y, -s * x + c * y];

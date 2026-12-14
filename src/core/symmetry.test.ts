@@ -42,6 +42,10 @@ describe('mirror symmetry', () => {
         const shapes = (r: typeof seam): V2[][] => r.drawnPart.map((i) => r.parts[i].flat!);
         expect(patternGroups(shapes(seam)).count).toBe(seam.drawn.length / 2);
         expect(patternGroups(shapes(seam)).count).toBeLessThan(patternGroups(shapes(off)).count);
+        // Seams on the plane are glued by strips, so twins match with their flaps too.
+        expect(seam.strips.length).toBeGreaterThan(0);
+        expect(seam.sheetParts.length).toBeGreaterThan(seam.drawn.length);
+        expect(patternGroups(seam.drawn.map((d) => d.cut)).count).toBe(seam.drawn.length / 2);
     }, 60_000);
 });
 

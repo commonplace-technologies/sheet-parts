@@ -459,11 +459,13 @@ export function assemblyBook(r: Result, title: string, opts: BookOptions = {}): 
         text(p, `${title} · sheet ${sh + 1} of ${sheets.count} · ${Math.round(sheets.width)} x ${Math.round(sheets.height)} mm, drawn at 1:${(1 / k).toFixed(1)}`, W / 2, H - M - 4, 4, 'part');
         p.lines.push({ layer: 'guide', points: [at([0, 0]), at([sheets.width, 0]), at([sheets.width, sheets.height]), at([0, sheets.height]), at([0, 0])] });
         for (const pl of sheets.placed.filter((q) => q.sheet === sh)) {
-            const d = r.drawn[pl.part];
+            // Past the drawn parts come glue strips (mirrored models), labelled with the seam they glue.
+            const d = r.sheetParts[pl.part], strip = pl.part >= r.drawn.length;
             const ring = d.cut.map((q) => at(toSheet(q, pl)));
-            p.fills.push({ faceId: `part ${s.label[pl.part]}`, rings: [ring], color: s.color[pl.part] });
+            const label = strip ? `strip ${d.label}` : s.label[pl.part];
+            p.fills.push({ faceId: strip ? `strip ${pl.part}` : `part ${label}`, rings: [ring], color: strip ? '#e8e8e8' : s.color[pl.part] });
             p.lines.push({ layer: 'cut', points: [...ring, ring[0]] });
-            text(p, s.label[pl.part], ...at(toSheet(d.labelAt, pl)), Math.max(2.5, Math.min(6, d.labelHeight * k * 1.4)), 'part');
+            text(p, label, ...at(toSheet(d.labelAt, pl)), Math.max(2.5, Math.min(6, d.labelHeight * k * 1.4)), 'part');
         }
     }
     for (const p of pages) text(p, `${p.index + 1} / ${pages.length}`, W / 2, M / 2, 2.6, 'page');

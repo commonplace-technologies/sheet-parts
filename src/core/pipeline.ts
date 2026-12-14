@@ -6,7 +6,7 @@
 import { KERNEL_FIT } from './developable';
 import { cutPath, centroid, glueRuns, seamLabels, type CutPath, type GlueLoop } from './joins';
 import { fittedCut, fittedParts, type NetMember } from './fitted';
-import { findMirror, halfMesh, type Mirror } from './symmetry';
+import { findMirror, halfMesh, type Mirror, type MirrorPlane } from './symmetry';
 import { narrowerThan } from './narrow';
 import type { Developable } from './developable';
 import type { KernelPartInfo } from './kernelParts';
@@ -66,7 +66,8 @@ export interface Params {
     fitHinge: number;
     /**
      * Fitted method: solve half a mirror-symmetric model and mirror it (`symmetry.ts`), so parts come in mirror pairs.
-     * 'seam': the mirror plane is a seam; 'straddle': a part may fold onto its twin across the plane. Off by default.
+     * 'straddle' (the page's choice): a part may fold onto its twin across the plane; 'seam': the plane is always a
+     * seam (kept for the corpus comparison). Off by default.
      */
     mirror?: 'off' | 'seam' | 'straddle';
     /** Mirroring: the most the model may differ from its mirror image (95th percentile), model units after `unit`. */
@@ -135,8 +136,12 @@ export interface Result {
     outlines: Outlines;
     parts: PartResult[];
     sheets: Sheets;
-    /** Parts as laid on the sheets (indexed like `sheets.placed[].part`, which indexes `drawn`). */
+    /** Parts as drawn (`drawn[k]` is `parts[drawnPart[k]]`). */
     drawn: SheetPart[];
+    /** What is laid on the sheets, indexed by `sheets.placed[].part`: the drawn parts, then glue strips. */
+    sheetParts: SheetPart[];
+    /** Mirrored: strips that glue the seams on the mirror plane (twins carry no flap there), each with its seam number. */
+    strips: { label: number; length: number }[];
     /** Which entry of `parts` each drawn part is. */
     drawnPart: number[];
     /** Every glued seam: its number, the two drawn parts it joins (the same twice inside a part) and its length, mm. */
@@ -229,11 +234,11 @@ export function run(input: TriMesh, p: Params): Result {
         });
         // A part narrower than the gap stands for less than the fit already misses by: it goes last, left off the sheets.
         for (const q of fparts) if (q.flat && narrowerThan([q.flat, ...(q.holes ?? [])], p.fitGap)) q.leftOff = true;
-        const r = finish(f.regions, f.outlines, [...fparts.filter((q) => !q.leftOff), ...fparts.filter((q) => q.leftOff)], f.top);
+        const r = finish(f.regions, f.outlines, [...fparts.filter((q) => !q.leftOff), ...fparts.filter((q) => q.leftOff)], f.top, mirror?.used ? mirror : undefined);
         return mirror ? { ...r, mirror } : r;
     }
 
-    function finish(regions: Regions, outlines: Outlines, parts: PartResult[], tp: MeshTopology = top): Result {
+    function finish(regions: Regions, outlines: Outlines, parts: PartResult[], tp: MeshTopology = top, plane?: MirrorPlane): Result {
     const regionColor = colorRegions(tp, regions, CATEGORICAL_COLORS);
     const drawnPart: number[] = [];
     const drawn: SheetPart[] = [];
@@ -273,7 +278,34 @@ export function run(input: TriMesh, p: Params): Result {
             joins.set(r.label, { label: r.label, parts: [partOfLoop[li], partOfLoop[r.partner]], length });
         }
     });
-    const sheets = packSheets(drawn.map((d) => d.cut), p.sheetW, p.sheetH, p.margin, p.gap);
-    return { top: tp, model: top, regions, regionColor, outlines, parts, sheets, drawn, drawnPart, joins: [...joins.values()].sort((a, b) => a.label - b.label), diagonal: diag, timeMs: performance.now() - t0 };
+    // Mirrored: a seam on the plane between two twins is glued by a strip under it, half on each side, so the
+    // twins stay mirror images (a flap would be on one of them only).
+    const strips: Result['strips'] = [];
+    if (plane && p.flapDepth > 0) {
+        const m = tp.mesh, on = (v: number): boolean => Math.abs(m.pos[3 * v] * plane.normal[0] + m.pos[3 * v + 1] * plane.normal[1] + m.pos[3 * v + 2] * plane.normal[2] - plane.d) < 1e-6 * diag;
+        const seen = new Set<number>();
+        runs.forEach((list, li) => {
+            const l = all[li], n = l.v.length;
+            for (const r of list) {
+                if (seen.has(r.label) || partOfLoop[li] === partOfLoop[r.partner]) continue;
+                let plain = true;
+                for (let j = 0; j <= r.count && plain; j++) plain = on(l.v[(r.start + j) % n]);
+                if (!plain) continue;
+                seen.add(r.label);
+                strips.push({ label: r.label, length: joins.get(r.label)?.length ?? 0 });
+            }
+        });
+    }
+    const w = 2 * p.flapDepth, room = Math.max(w, Math.max(p.sheetW, p.sheetH) - 2 * p.margin);
+    const stripParts: SheetPart[] = strips.flatMap(({ label, length }) => {
+        const pieces = Math.max(1, Math.ceil(length / room));
+        return Array.from({ length: pieces }, (): SheetPart => {
+            const L = length / pieces;
+            return { cut: [[0, 0], [L, 0], [L, w], [0, w]], score: [[[0, w / 2], [L, w / 2]]], valley: [], mountain: [], label: `${label}`, labelAt: [L / 2, w / 4], labelHeight: Math.min(4, 0.3 * w) };
+        });
+    });
+    const sheetParts = [...drawn, ...stripParts];
+    const sheets = packSheets(sheetParts.map((d) => d.cut), p.sheetW, p.sheetH, p.margin, p.gap);
+    return { top: tp, model: top, regions, regionColor, outlines, parts, sheets, drawn, sheetParts, strips, drawnPart, joins: [...joins.values()].sort((a, b) => a.label - b.label), diagonal: diag, timeMs: performance.now() - t0 };
     }
 }

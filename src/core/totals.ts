@@ -31,9 +31,9 @@ const ringArea = (l: V2[]): number => { let a = 0; for (let i = 0; i < l.length;
 const ringLength = (l: V2[]): number => { let s = 0; for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; s += Math.hypot(q[0] - p[0], q[1] - p[1]); } return s; };
 const segLength = (ls: [V2, V2][]): number => ls.reduce((s, [a, b]) => s + Math.hypot(b[0] - a[0], b[1] - a[1]), 0);
 
-export function totals(r: Pick<Result, 'drawn' | 'drawnPart' | 'parts' | 'sheets' | 'joins'>, material?: SheetMaterial): Totals {
+export function totals(r: Pick<Result, 'sheetParts' | 'drawnPart' | 'parts' | 'sheets' | 'joins'>, material?: SheetMaterial): Totals {
     let partArea = 0, cut = 0, score = 0, fold = 0;
-    for (const d of r.drawn) {
+    for (const d of r.sheetParts) {
         partArea += ringArea(d.cut) - (d.holes ?? []).reduce((s, h) => s + ringArea(h), 0);
         cut += ringLength(d.cut) + (d.holes ?? []).reduce((s, h) => s + ringLength(h), 0);
         score += segLength(d.score);

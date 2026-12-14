@@ -29,7 +29,7 @@ describe.each(CASES)('$name', (c) => {
             const cuts = r.drawn.map((d) => d.cut);
             out[v] = {
                 parts: r.drawn.length, patterns: patternGroups(shapes).count, cutPatterns: patternGroups(cuts).count,
-                sheets: r.sheets.count, ms: Math.round(r.timeMs), leftOff: r.parts.filter((q) => q.leftOff).length,
+                strips: r.strips.length, sheets: r.sheets.count, ms: Math.round(r.timeMs), leftOff: r.parts.filter((q) => q.leftOff).length,
             };
             if (r.mirror) out.mirror = { normal: r.mirror.normal.map((x) => +x.toFixed(4)), d: +r.mirror.d.toFixed(3), median: +r.mirror.median.toFixed(3), p95: +r.mirror.p95.toFixed(3), max: +r.mirror.max.toFixed(3), used: r.mirror.used };
             process.stderr.write(`${c.name} ${v} ${JSON.stringify(out[v])}\n`);

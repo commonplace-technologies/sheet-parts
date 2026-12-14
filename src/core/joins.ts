@@ -12,6 +12,8 @@ import { type V2 } from './vec';
 export interface JoinOptions {
     /** Flap depth in model units; 0 for no flaps. */
     flapDepth: number;
+    /** Per side, whether a slit's side carries the flap, where set (mirrored parts); else the first half of its sides. */
+    slitFlap?: boolean[];
 }
 
 export interface CutPath {
@@ -39,8 +41,10 @@ export function cutPath(flat: V2[], seamOfSide: number[], seams: Seam[], region:
         const seam = seams[s];
         if (seam.regions[0] === seam.regions[1]) {
             // A slit's two sides are both on this part: flaps on the first half of its sides only.
-            const sides = seamOfSide.flatMap((x, k) => (x === s ? [k] : []));
-            if (sides.indexOf(i) >= sides.length / 2) continue;
+            if (opts.slitFlap) { if (!opts.slitFlap[i]) continue; } else {
+                const sides = seamOfSide.flatMap((x, k) => (x === s ? [k] : []));
+                if (sides.indexOf(i) >= sides.length / 2) continue;
+            }
         } else if (!flapOwner(seam, region)) continue;
         const l = Math.hypot(flat[(i + 1) % n][0] - flat[i][0], flat[(i + 1) % n][1] - flat[i][1]);
         if (l < 1e-9) continue;

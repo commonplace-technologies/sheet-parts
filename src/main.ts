@@ -154,7 +154,7 @@ function params(): Params {
         fitKernel: $<HTMLInputElement>('kernelfit').checked,
         fitFold: $<HTMLInputElement>('fold').checked ? 0.5 : 0,
         fitHinge: Number($<HTMLInputElement>('hinge').value) / 100,
-        mirror: $<HTMLSelectElement>('mirror').value as Params['mirror'],
+        mirror: $<HTMLInputElement>('mirror').checked ? 'straddle' : 'off',
     };
 }
 
@@ -303,7 +303,7 @@ function render(): void {
     if (flat) {
         flatPane.replaceChildren(...Array.from({ length: r.sheets.count }, (_, s) => {
             const fig = document.createElement('figure');
-            fig.innerHTML = sheetSvg(r.drawn, r.sheets, s, false);
+            fig.innerHTML = sheetSvg(r.sheetParts, r.sheets, s, false);
             const cap = document.createElement('figcaption');
             const n = r.sheets.placed.filter((pl) => pl.sheet === s).length;
             cap.textContent = `Sheet ${s + 1} of ${r.sheets.count}: ${n} part${n === 1 ? '' : 's'}, ${r.sheets.width} × ${r.sheets.height} mm`;
@@ -341,12 +341,12 @@ const baseName = (): string => (meshName.replace(/\.[^.]+$/, '') || 'parts').rep
 $('export-dxf').addEventListener('click', async () => {
     if (!result) return;
     const r = result, { toDxfKernel } = await import('./core/dxfKernel');
-    download(`${baseName()}-sheets.dxf`, toDxfKernel(r.drawn, r.sheets, 50), 'application/dxf');
+    download(`${baseName()}-sheets.dxf`, toDxfKernel(r.sheetParts, r.sheets, 50), 'application/dxf');
 });
 $('export-pdf').addEventListener('click', async () => {
     if (!result) return;
     const r = result, [{ paperPagesPDF }, { sheetPages }] = await Promise.all([import('@commonplace-technologies/kernel'), import('./core/sheetPages')]);
-    const pdf = paperPagesPDF(sheetPages(r.drawn, r.sheets), `${baseName()} · sheets`);
+    const pdf = paperPagesPDF(sheetPages(r.sheetParts, r.sheets), `${baseName()} · sheets`);
     download(`${baseName()}-sheets.pdf`, Uint8Array.from(pdf, (c) => c.charCodeAt(0)), 'application/pdf');
 });
 $('export-book').addEventListener('click', () => {
@@ -365,7 +365,7 @@ $('export-book').addEventListener('click', () => {
 $('export-svg').addEventListener('click', async () => {
     if (!result) return;
     const r = result, [{ paperPageSVG }, { sheetPages }] = await Promise.all([import('@commonplace-technologies/kernel'), import('./core/sheetPages')]);
-    sheetPages(r.drawn, r.sheets).forEach((page, s) => download(`${baseName()}-sheet-${s + 1}.svg`, paperPageSVG(page), 'image/svg+xml'));
+    sheetPages(r.sheetParts, r.sheets).forEach((page, s) => download(`${baseName()}-sheet-${s + 1}.svg`, paperPageSVG(page), 'image/svg+xml'));
 });
 
 function open(name: string, m: TriMesh, units?: string, parts?: number, up?: 'y' | 'z'): void {

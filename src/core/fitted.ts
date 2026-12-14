@@ -46,6 +46,8 @@ export interface FittedPart {
     member: number[];
     /** A folded net's pieces, each on its own surface: its outline on the model (unthinned), the same corners flat, and its holes on the model. */
     members?: NetMember[];
+    /** Mirrored: per outline side, whether a slit's side carries the flap, chosen so that twins match. */
+    slitFlap?: boolean[];
 }
 
 export interface NetMember { surface: Developable; loop: V3[]; flat: V2[]; holes: V3[][] }
@@ -165,11 +167,14 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
     let pieces: { piece: FlatPiece; chart: number; gap: number; folds: FoldLine[]; count: number }[] = [];
     for (let c = 0; c < charts.count; c++) for (const piece of developChart(top, byChart[c], fits[c].surface)) pieces.push({ piece, chart: c, gap: fits[c].gap, folds: [], count: 1 });
     // Mirrored: the half and its pieces, and their mirror images, as one model.
-    let half = -1;
+    let half = -1, canon: Int32Array | undefined, halfTris = 0;
     if (opts.mirror) {
         const pl = opts.mirror.plane, nT = top.nT, nC = charts.count;
         const w = mirrorWeld(top.mesh, pl, 1e-9 * top.mesh.pos.reduce((a, x) => Math.max(a, Math.abs(x)), 1));
         const tv = w.twinVertex;
+        canon = new Int32Array(w.mesh.pos.length / 3).map((_, i) => i);
+        tv.forEach((v2, v) => { canon![v2] = v; });
+        halfTris = nT;
         top = topology(w.mesh);
         const chartOf = new Int32Array(2 * nT);
         chartOf.set(charts.of);
@@ -283,16 +288,24 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
                 return { surface: fits[singles[mi].chart].surface, loop: ls[0].verts.map((v) => vtx(top.mesh, v)), flat: ls[0].flat, holes: ls.slice(1).map((l) => l.verts.map((v) => vtx(top.mesh, v))) };
             });
         }
-        parts.push({ members, region: r, outline, glue, bendRadius, flat: outer.flat, holes: thinned.slice(1).map((l) => l.flat), surface, gap, shape, folds: folds.map((f) => ({ a: fix(f.a), b: fix(f.b), angle: f.angle })), pieces: count, member: piece.tris.map((t) => member[t]) });
+        // Mirrored: a slit's flap goes on the side that runs one way along the half's vertices, the other way on the
+        // mirror half, so a part and its twin put it on mirrored sides.
+        let slitFlap: boolean[] | undefined;
+        if (canon) {
+            const flip = piece.tris[0] >= halfTris, n = points.length;
+            slitFlap = points.map((q, i) => (canon![q.v] < canon![points[(i + 1) % n].v]) !== flip);
+        }
+        parts.push({ slitFlap, members, region: r, outline, glue, bendRadius, flat: outer.flat, holes: thinned.slice(1).map((l) => l.flat), surface, gap, shape, folds: folds.map((f) => ({ a: fix(f.a), b: fix(f.b), angle: f.angle })), pieces: count, member: piece.tris.map((t) => member[t]) });
     });
-    // Mirrored: a seam's twin puts its flap on the twin of the part that has it, so twins cut alike. (A seam on
-    // the plane is its own twin: its flap is on one side, so the two parts there differ by that flap.)
+    // Mirrored: a seam's twin puts its flap on the twin of the part that has it, so twins cut alike. A seam
+    // between a part and its own twin lies on the plane: neither side has a flap (a strip glues it, `pipeline.ts`).
     if (half >= 0) {
         const nT = top.nT / 2, twinRegion = new Int32Array(pieces.length);
         for (let r = 0; r < pieces.length; r++) { const t = pieces[r].piece.tris[0]; twinRegion[r] = of[t < nT ? t + nT : t - nT]; }
         for (const sm of seams) {
             if (sm.owner !== undefined || sm.regions[0] === sm.regions[1]) continue;
             const [a, b] = sm.regions;
+            if (twinRegion[a] === b) { sm.owner = -1; continue; }
             sm.owner = flapOwner(sm, a) ? a : b;
             const tw = seamOf.get(`${Math.min(twinRegion[a], twinRegion[b])}:${Math.max(twinRegion[a], twinRegion[b])}`);
             if (tw !== undefined && seams[tw] !== sm) seams[tw].owner = twinRegion[sm.owner];
@@ -303,5 +316,5 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
 
 /** The cut path of a fitted part: its outer outline with glue flaps (`joins.ts`). */
 export function fittedCut(part: FittedPart, seams: Seam[], flapDepth: number) {
-    return { ...cutPath(part.flat, part.outline.points.map((q) => q.seam), seams, part.region, { flapDepth }), labelAt: centroid(part.flat) };
+    return { ...cutPath(part.flat, part.outline.points.map((q) => q.seam), seams, part.region, { flapDepth, slitFlap: part.slitFlap }), labelAt: centroid(part.flat) };
 }
