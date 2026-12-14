@@ -3,6 +3,7 @@
  * spanning patches, flat parts with folds, cut paths with flaps, sheets.
  * Lengths are millimeters throughout (the mesh is scaled on the way in).
  */
+import { KERNEL_FIT } from './developable';
 import { cutPath, centroid, glueRuns, seamLabels, type CutPath, type GlueLoop } from './joins';
 import { fittedCut, fittedParts, type NetMember } from './fitted';
 import { narrowerThan } from './narrow';
@@ -48,6 +49,8 @@ export interface Params {
     method: 'fitted' | 'lamina';
     /** Fitted method: the largest distance from the model to a part, model units after `unit`. */
     fitGap: number;
+    /** Fit planes, cylinders and cones with the Commonplace kernel's fitter (kernel-stl `fitSurface`) instead of ours. */
+    fitKernel?: boolean;
     /** Fitted method: cut seams straight through the triangles they cross, where both sides stay within the gap. */
     fitStraight: boolean;
     /** Fitted method: relabel chart borders to be as short as the gap allows (`borders.ts`). */
@@ -192,6 +195,7 @@ export function run(input: TriMesh, p: Params): Result {
     return finish(regions, outlines, parts);
 
     function runFitted(): Result {
+        KERNEL_FIT.on = !!p.fitKernel;
         const f = fittedParts(top, sharp, { gap: p.fitGap, detail: p.detail * diag, flapDepth: p.flapDepth, fold: p.fitFold, straighten: p.fitStraight, borders: p.fitBorders, slit: p.fitSlit, features: p.fitFeatures, minHinge: p.fitHinge * diag,
             room: [p.sheetW - 2 * p.margin - 2 * p.flapDepth, p.sheetH - 2 * p.margin - 2 * p.flapDepth] });
         const fparts: PartResult[] = f.parts.map((q) => {

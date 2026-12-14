@@ -70,19 +70,21 @@ name shown on the page comes from one place, `src/core/method.ts`.
    order (built so far in gray, the new part in its color, and the seam
    numbers that join it), and a map of each sheet. Gluing order starts at
    the largest part and adds the part sharing the most glued length with
-   what is built. The views show the parts as built, in vectors: each
-   part's triangles merged into one shape per shade and painted back to
-   front, with outlines and folds where nothing hides them (a small depth
-   buffer decides both). The Commonplace kernel's paper-model writer (`paperPDF`)
+   what is built. The Commonplace kernel draws the views (`viewDrawing`,
+   `src/core/bookViews.ts`): each fitted part as the exact kernel faces it
+   is cut as, hidden lines and surfaces removed in object space, curved
+   silhouettes as their rulings; a part the kernel does not build goes in
+   as its triangles with soft edges between them. The kernel's page writer
+   (`paperPagesPDF`)
    writes the pages, in a worker so the page stays live.
 
 9. **Material and totals.** *Material* picks what the parts are cut from
-   (`src/core/materials.ts`, in the shape of the Commonplace kernel's
-   material library): it sets the sheet, keeps parts two kerfs apart, and
+   (`src/core/materials.ts`, the Commonplace kernel's `MaterialSpec`, each
+   checked by its `readMaterialLibrary`): it sets the sheet, keeps parts two kerfs apart, and
    flags any fitted part that bends tighter than the material takes (the
    stricter of its along- and across-grain radii, since packing turns
    parts; a cone's radius is read where it is tightest). The aluminum and
-   plywood entries are the kernel's; the card, chipboard and polypropylene
+   plywood entries come from the kernel's starter libraries; the card, chipboard and polypropylene
    radii are starting values to check with a test strip. Above the parts
    table: sheets, the share of stock the parts use, and the length to cut,
    score, fold and glue (`src/core/totals.ts`); the book's cover repeats

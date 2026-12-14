@@ -16,6 +16,7 @@
  * The measure is the largest distance from the patch's vertices to the
  * fitted surface, which is the gap the part will have.
  */
+import { fitSurface as kernelFitSurface, type FittedSurface } from '@commonplace-technologies/kernel-stl';
 import { cross, dot, sub, unit, type V3 } from './vec';
 
 export type Developable =
@@ -26,7 +27,11 @@ export type Developable =
 export interface Fit { surface: Developable; gap: number }
 
 /** A patch to fit: points (its vertices) and its triangles' normals, centroids and areas. */
-export interface Patch { points: V3[]; normals: V3[]; centroids: V3[]; areas: number[] }
+export interface Patch {
+    points: V3[]; normals: V3[]; centroids: V3[]; areas: number[];
+    /** The sampled triangles as a mesh patch, for the kernel's fitter (`KERNEL_FIT`). */
+    mesh?: { points: V3[]; triangles: [number, number, number][] };
+}
 
 type M3 = [number, number, number, number, number, number, number, number, number];
 
@@ -378,7 +383,44 @@ function solveN(A: number[][], b: number[]): number[] | null {
 /** Whether fits try the minimax refinement (a switch for comparing). */
 export const MINIMAX = { on: true };
 
+/** Whether fits come from the Commonplace kernel's fitter (`kernel-stl` `fitSurface`) rather than ours (a switch for comparing). */
+export const KERNEL_FIT = { on: false };
+
+/** The kernel's fitted surface as ours. */
+function fromKernel(f: FittedSurface): Developable | null {
+    if (f.kind === 'plane') { const n = [...f.normal] as V3; return { kind: 'plane', normal: n, d: dot(n, [...f.origin] as V3) }; }
+    if (f.kind === 'cylinder') return { kind: 'cylinder', axis: [...f.axis] as V3, center: [...f.origin] as V3, radius: f.radius };
+    if (f.kind === 'cone') return { kind: 'cone', axis: [...f.axis] as V3, apex: [...f.apex] as V3, halfAngle: f.halfAngle };
+    return null;
+}
+function toKernel(s: Developable): FittedSurface {
+    if (s.kind === 'plane') { const u = unit(cross(s.normal, Math.abs(s.normal[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])); const o: V3 = [s.normal[0] * s.d, s.normal[1] * s.d, s.normal[2] * s.d]; return { kind: 'plane', origin: o, normal: s.normal, uAxis: u, vAxis: cross(s.normal, u) }; }
+    if (s.kind === 'cylinder') return { kind: 'cylinder', origin: s.center, axis: s.axis, radius: s.radius };
+    return { kind: 'cone', apex: s.apex, axis: s.axis, halfAngle: s.halfAngle };
+}
+
+/** {@link fitDevelopable} by the kernel's fitter: the best of plane, cylinder and cone by least squares, and its minimax fit when just over the target. */
+function fitByKernel(pt: Patch, target: number | undefined, refine: boolean): Fit {
+    const patch = { points: pt.mesh!.points.map(([x, y, z]) => ({ x, y, z })), triangles: pt.mesh!.triangles };
+    let best: Fit | null = null;
+    for (const kind of ['plane', 'cylinder', 'cone'] as const) {
+        const f = kernelFitSurface(patch, { kind });
+        const s = f && fromKernel(f.surface);
+        if (!s || aroundApex(s, pt.points)) continue;
+        const g = gapOf(s, pt.points);
+        if (!best || g < best.gap) best = { surface: s, gap: g };
+    }
+    if (!best) return { surface: fitPlane(pt), gap: Infinity };
+    if (refine && target !== undefined && best.gap > target && best.gap < 2 * target) {
+        const f = kernelFitSurface(patch, { kind: best.surface.kind, objective: 'minimax', start: toKernel(best.surface) });
+        const s = f && fromKernel(f.surface);
+        if (s && !aroundApex(s, pt.points)) { const g = gapOf(s, pt.points); if (g < best.gap) best = { surface: s, gap: g }; }
+    }
+    return best;
+}
+
 export function fitDevelopable(pt: Patch, target?: number, refine = true): Fit {
+    if (KERNEL_FIT.on && pt.mesh) return fitByKernel(pt, target, refine);
     let best: Fit = { surface: fitPlane(pt), gap: 0 };
     best.gap = gapOf(best.surface, pt.points);
     let bestCone: Fit | null = null;

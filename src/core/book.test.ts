@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { paperPDF, type PaperModel } from '@commonplace-technologies/kernel';
-import { assemblyBook, buildOrder } from './book';
+import { paperPDF, paperPagesPDF, type PaperModel } from '@commonplace-technologies/kernel';
+import { assemblyBook, buildOrder, partTriangles } from './book';
+import { partBodies } from './bookViews';
 import { DEFAULTS, run } from './pipeline';
 import { twistedBox } from './samples';
 
@@ -30,4 +31,15 @@ describe('assembly book', () => {
         expect(pdf).toContain(`/Count ${pages.length}`);
         expect(pdf).toContain('(1. Start with part ');
     });
+
+    it('draws the views by the kernel from each part\'s exact faces', async () => {
+        const bodies = await partBodies(r, partTriangles(r));
+        expect(bodies.length).toBe(r.drawn.length);
+        expect(bodies.every((b) => b.exact && b.meshes.length > 0)).toBe(true);
+        const pages = assemblyBook(r, 'Twisted box', { bodies });
+        expect(pages[0].lines.some((l) => l.layer === 'visible' || l.layer === 'silhouette')).toBe(true);
+        expect(pages[0].texts.filter((t) => t.kind === 'part').length).toBeGreaterThan(1);
+        const pdf = paperPagesPDF(pages as unknown as Parameters<typeof paperPagesPDF>[0], 'Twisted box');
+        expect(pdf).toContain(`/Count ${pages.length}`);
+    }, 60_000);
 });

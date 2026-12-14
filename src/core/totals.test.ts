@@ -25,6 +25,7 @@ describe('totals', () => {
         expect(totals(r, ply).tooTight.map((x) => x.part)).toEqual([0]);
         expect(totals(r, card).tooTight).toEqual([]);
         expect(safeBendRadius(ply)).toBeCloseTo(1524, 9);
+        expect(MATERIALS.map((m) => m.id)).toEqual(['card-letter', 'card-12in', 'chipboard-1.5', 'pp-0.5', 'ply-birch-6', 'al-5052-2']);
         expect(sheetSize(card)[0]).toBeGreaterThan(sheetSize(card)[1]);
     });
 
