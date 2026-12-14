@@ -4,7 +4,10 @@
  * by the kernel's `unfold`, which says whether the flat part is exact. The
  * kernel's own triangles of the face come back for the Parts view.
  */
-import { kernelPiece, kernelReady } from './kernelBridge';
+import { kernelPieceNow, kernelReady, type KernelCorners } from './kernelBridge';
+export { kernelReady };
+import type { NetMember } from './fitted';
+import type { V2, V3 } from './vec';
 import type { PartResult } from './pipeline';
 import { vtx, type MeshTopology } from './mesh';
 
@@ -21,6 +24,14 @@ export interface KernelPartInfo {
     pieces?: number;
     /** The kernel's triangles of the exact face, x y z mm, three points a triangle. */
     tris?: Float32Array;
+    /** The part is cut from the kernel's flat: every corner of its outline and holes as the kernel laid it. */
+    cut?: boolean;
+    /** Time the kernel took on it, ms. */
+    ms?: number;
+    /** Why it is not cut from the kernel's flat, though built. */
+    notCut?: string;
+    /** Farthest a corner moved from sheet-parts' own flat to the kernel's, mm. */
+    moved?: number;
     /** Why the kernel did not build it. */
     reason?: string;
 }
@@ -44,32 +55,99 @@ function facing(t: Float32Array, loop: [number, number, number][]): Float32Array
     return out;
 }
 
+/** What the kernel made of one part: its build, and its flat corners where sheet-parts laid the part. */
+export interface KernelCut {
+    info: KernelPartInfo;
+    /** The outline's corners as the kernel laid them flat (as `PartResult.flat`), when it built every one. */
+    flat?: V2[];
+    /** The holes' corners as the kernel laid them flat (as `PartResult.holes`). */
+    holes?: V2[][];
+}
+
+const key = (p: V3): string => `${p[0]},${p[1]},${p[2]}`;
+
+/**
+ * One part through the kernel, once it is loaded (`kernelReady`): a folded
+ * net piece by piece, each on its own surface, holes as inner loops. Every
+ * corner of the part's outline and holes comes back where the kernel lays
+ * it, each face moved rigidly onto where sheet-parts laid the part.
+ */
+export function kernelPart(q: PartResult, top: MeshTopology): KernelCut | undefined {
+    if (!q.flat || q.leftOff || !q.surface) return undefined;
+    const t0 = performance.now();
+    const r = build(q, top);
+    r.info.ms = performance.now() - t0;
+    return r;
+}
+
+function build(q: PartResult, top: MeshTopology): KernelCut {
+    if (!q.flat || !q.surface) throw new Error('no flat');
+    const no = (reason: string): KernelCut => ({ info: { exact: false, strain: 0, area: 0, strips: 0, reason } });
+    const holeLoops = (q.holeVerts ?? []).map((h) => h.map((v) => vtx(top.mesh, v)));
+    const pieces: NetMember[] = q.members ?? [{ surface: q.surface, loop: q.outline.points.map((p) => p.p), flat: q.flat, holes: holeLoops }];
+    try {
+        let exact = true, strain = 0, a = 0, strips = 0;
+        const tris: Float32Array[] = [];
+        // Each piece's corners as the kernel laid them, on the piece's own flat (sheet-parts' development of it).
+        const laid: KernelCorners[] = [];
+        for (const m of pieces) {
+            const r = kernelPieceNow(m.loop, m.flat, m.surface, 0.001, true, m.holes, m.flat, q.members ? undefined : q.holes);
+            if (!r.ok) return no(pieces.length > 1 ? `a piece of its net: ${r.reason}` : r.reason);
+            exact &&= r.piece.exact; strain = Math.max(strain, r.piece.strain); strips += r.piece.strips;
+            a += r.piece.area;
+            if (r.piece.tris) tris.push(facing(r.piece.tris, m.loop));
+            laid.push(r.piece.corners);
+        }
+        // Every place the kernel gives each corner in the part (a corner on a cut or a fold has several).
+        const at = new Map<string, V2[]>();
+        const add = (p: V3, c: V2 | undefined): void => { if (c) at.set(key(p), [...(at.get(key(p)) ?? []), c]); };
+        const placeAll = (m: NetMember, c: KernelCorners, move: (p: V2) => V2): void => {
+            c.outer.forEach((x, i) => add(m.loop[i], x && move(x)));
+            c.holes.forEach((h, hi) => h.forEach((x, i) => add(m.holes[hi][i], x && move(x))));
+        };
+        // Each piece where sheet-parts laid it in the part (a net's pieces by their place in the net).
+        pieces.forEach((m, j) => {
+            const f = m.place;
+            placeAll(m, laid[j], f ? ([x0, y]) => { const x = f.m ? -x0 : x0; return [f.c * x - f.s * y + f.t[0], f.s * x + f.c * y + f.t[1]]; } : (p) => p);
+        });
+        const all = new Float32Array(tris.reduce((n, t) => n + t.length, 0));
+        let o = 0; for (const t of tris) { all.set(t, o); o += t.length; }
+        // Each corner of the outline takes the kernel's place nearest where sheet-parts laid it.
+        const nearest = (p: V3, own: V2 | undefined): V2 | undefined => {
+            const c = at.get(key(p));
+            if (!c || !own) return c?.[0];
+            return c.reduce((b, x) => (Math.hypot(x[0] - own[0], x[1] - own[1]) < Math.hypot(b[0] - own[0], b[1] - own[1]) ? x : b));
+        };
+        const flat = q.outline.points.map((p, i) => nearest(p.p, q.flat![i]));
+        // A "hole" of fewer than three corners is a slit inside the part, no edge of the kernel's face: it stays as sheet-parts laid it.
+        const holes = holeLoops.map((h, hi) => h.map((p, i) => (h.length < 3 ? q.holes?.[hi]?.[i] : nearest(p, q.holes?.[hi]?.[i]))));
+        let every = flat.every(Boolean) && holes.every((h) => h.every(Boolean));
+        // The kernel's part must be sheet-parts' part: each side as long (a cap's slit end aside, which goes to the apex).
+        // Where sheet-parts' own flat is not exact (a folded net whose pieces it stretched to fit), they differ.
+        const toApex = new Set(pieces.flatMap((m, j) => (laid[j].toApex ?? []).map((i) => key(m.loop[i]))));
+        let why = '';
+        if (every) {
+            const pts = q.outline.points, n = pts.length;
+            for (let i = 0; i < n && !why; i++) {
+                const j = (i + 1) % n;
+                if (toApex.has(key(pts[i].p)) || toApex.has(key(pts[j].p))) continue;
+                const mine = Math.hypot(q.flat[j][0] - q.flat[i][0], q.flat[j][1] - q.flat[i][1]), theirs = Math.hypot(flat[j]![0] - flat[i]![0], flat[j]![1] - flat[i]![1]);
+                if (Math.abs(theirs - mine) > 1 + 0.02 * mine) why = `sheet-parts' own flat of it is not the kernel's: a side is ${mine.toFixed(1)} mm, the kernel's ${theirs.toFixed(1)} mm`;
+            }
+            if (why) every = false;
+        }
+        let moved = 0;
+        if (every) {
+            flat.forEach((c, i) => { moved = Math.max(moved, Math.hypot(c![0] - q.flat![i][0], c![1] - q.flat![i][1])); });
+            holes.forEach((h, hi) => h.forEach((c, i) => { const o2 = q.holes?.[hi]?.[i]; if (o2) moved = Math.max(moved, Math.hypot(c![0] - o2[0], c![1] - o2[1])); }));
+        }
+        const info: KernelPartInfo = { exact, strain, area: a, strips, tris: all, cut: every && exact, ...(why ? { notCut: why } : {}), ...(every ? { moved } : {}), ...(pieces.length > 1 ? { pieces: pieces.length } : {}) };
+        return every && exact ? { info, flat: flat as V2[], holes: holes as V2[][] } : { info };
+    } catch (e) { return no(`the kernel failed: ${(e as Error).message}`); }
+}
+
 /** Every part's kernel build, in order (`undefined` for a part that is left off or has no flat). */
 export async function kernelParts(parts: PartResult[], top: MeshTopology): Promise<(KernelPartInfo | undefined)[]> {
     await kernelReady();
-    const out: (KernelPartInfo | undefined)[] = [];
-    for (const q of parts) {
-        if (!q.flat || q.leftOff || !q.surface) { out.push(undefined); continue; }
-        const no = (reason: string): KernelPartInfo => ({ exact: false, strain: 0, area: 0, strips: 0, reason });
-        // A folded net goes piece by piece, each on its own surface; the part is exact when every piece is.
-        // A hole goes in as an inner loop: its corners on the model, from the part's unthinned loops.
-        const holes = (q.glue ?? []).slice(1).map((g) => g.v.map((v) => vtx(top.mesh, v)));
-        const pieces = q.members ?? [{ surface: q.surface, loop: q.outline.points.map((p) => p.p), flat: q.flat, holes }];
-        try {
-            let exact = true, strain = 0, a = 0, strips = 0, why = '';
-            const tris: Float32Array[] = [];
-            for (const m of pieces) {
-                const r = await kernelPiece(m.loop, m.flat, m.surface, 0.001, true, m.holes);
-                if (!r.ok) { why = pieces.length > 1 ? `a piece of its net: ${r.reason}` : r.reason; break; }
-                exact &&= r.piece.exact; strain = Math.max(strain, r.piece.strain); strips += r.piece.strips;
-                a += r.piece.area;
-                if (r.piece.tris) tris.push(facing(r.piece.tris, m.loop));
-            }
-            if (why) { out.push(no(why)); continue; }
-            const all = new Float32Array(tris.reduce((n, t) => n + t.length, 0));
-            let at = 0; for (const t of tris) { all.set(t, at); at += t.length; }
-            out.push({ exact, strain, area: a, strips, tris: all, ...(pieces.length > 1 ? { pieces: pieces.length } : {}) });
-        } catch (e) { out.push(no(`the kernel failed: ${(e as Error).message}`)); }
-    }
-    return out;
+    return parts.map((q) => q.kernel ?? kernelPart(q, top)?.info);
 }

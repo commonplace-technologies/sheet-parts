@@ -113,6 +113,8 @@ export interface PartResult {
     members?: NetMember[];
     /** Fitted: the part as the kernel built it and laid it flat, once the page asks (`kernelParts.ts`). */
     kernel?: KernelPartInfo;
+    /** Fitted: the holes' corners, mesh vertices (as `holes`). */
+    holeVerts?: number[][];
     /** Fitted: left off the sheets, because it is narrower than the gap (`narrow.ts`). */
     leftOff?: boolean;
     /** Fitted: the outline's loops before thinning, for numbering the seams (`glueRuns`). */
@@ -156,7 +158,11 @@ export function scaleMesh(mesh: TriMesh, s: number): TriMesh {
     return { pos: mesh.pos.map((x) => x * s), tri: mesh.tri };
 }
 
-export function run(input: TriMesh, p: Params): Result {
+/** The kernel's build of a fitted part, and its flat corners (`kernelParts.ts` `kernelPart`, once the kernel is loaded). */
+export type KernelBuild = (part: PartResult, top: MeshTopology) => { info: KernelPartInfo; flat?: V2[]; holes?: V2[][] } | undefined;
+
+/** Runs the pipeline; for fitted parts, `kernel` builds each part in the kernel and the sheets are cut from its flat. */
+export function run(input: TriMesh, p: Params, kernel?: KernelBuild): Result {
     const t0 = performance.now();
     const mesh = p.unit === 1 ? input : scaleMesh(input, p.unit);
     const top = topology(mesh);
@@ -223,17 +229,22 @@ export function run(input: TriMesh, p: Params): Result {
         }
         const f = fittedParts(ftop, fsharp, { mirror: mirror?.used ? { plane: mirror, straddle: p.mirror === 'straddle' } : undefined, gap: p.fitGap, detail: p.detail * diag, flapDepth: p.flapDepth, fold: p.fitFold, straighten: p.fitStraight, borders: p.fitBorders, slit: p.fitSlit, features: p.fitFeatures, minHinge: p.fitHinge * diag,
             room: [p.sheetW - 2 * p.margin - 2 * p.flapDepth, p.sheetH - 2 * p.margin - 2 * p.flapDepth] });
-        const fparts: PartResult[] = f.parts.map((q) => {
+        const fparts: PartResult[] = f.parts.map((q0) => {
+            // A part narrower than the gap stands for less than the fit already misses by: it is left off the sheets.
+            const leftOff = narrowerThan([q0.flat, ...q0.holes], p.fitGap);
+            // The kernel, when given: the part is cut from the kernel's flat corners.
+            const k = !leftOff && kernel ? kernel({ region: q0.region, outline: q0.outline, flat: q0.flat, holes: q0.holes, holeVerts: q0.holeVerts, glue: q0.glue, surface: q0.surface, members: q0.members } as PartResult, f.top) : undefined;
+            const q = k?.flat ? { ...q0, flat: k.flat, holes: k.holes ?? q0.holes } : q0;
             const c = fittedCut(q, f.outlines.seams, p.flapDepth);
             let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
             for (const v of c.cut) { x0 = Math.min(x0, v[0]); y0 = Math.min(y0, v[1]); x1 = Math.max(x1, v[0]); y1 = Math.max(y1, v[1]); }
             return {
                 region: q.region, outline: q.outline, flat: q.flat, folds: [], crossings: 0, deviation: q.gap,
-                cut: { cut: c.cut, score: c.score }, size: [x1 - x0, y1 - y0], shape: q.shape, holes: q.holes, creases: q.folds, pieces: q.pieces, member: q.member, glue: q.glue, bendRadius: q.bendRadius, surface: q.surface, members: q.members,
+                cut: { cut: c.cut, score: c.score }, size: [x1 - x0, y1 - y0], shape: q.shape, holes: q.holes, holeVerts: q.holeVerts, creases: q.folds, pieces: q.pieces, member: q.member, glue: q.glue, bendRadius: q.bendRadius, surface: q.surface, members: q.members,
+                ...(leftOff ? { leftOff } : {}), ...(k ? { kernel: k.info } : {}),
             };
         });
-        // A part narrower than the gap stands for less than the fit already misses by: it goes last, left off the sheets.
-        for (const q of fparts) if (q.flat && narrowerThan([q.flat, ...(q.holes ?? [])], p.fitGap)) q.leftOff = true;
+        // Left-off parts go last.
         const r = finish(f.regions, f.outlines, [...fparts.filter((q) => !q.leftOff), ...fparts.filter((q) => q.leftOff)], f.top, mirror?.used ? mirror : undefined);
         return mirror ? { ...r, mirror } : r;
     }
