@@ -15,6 +15,7 @@ import { slitStraight } from './slit';
 import { straightenSeams } from './straighten';
 import { fitBorders } from './borders';
 import { selfCrossings } from './unfold';
+import { narrowerThan } from './narrow';
 export { projectTo };
 import { centroid, cutPath, flapOwner, type GlueLoop } from './joins';
 import { topology, vtx, type MeshTopology } from './mesh';
@@ -52,7 +53,11 @@ export interface FittedPart {
     slitFlap?: boolean[];
 }
 
-export interface NetMember { surface: Developable; loop: V3[]; flat: V2[]; holes: V3[][] }
+export interface NetMember {
+    surface: Developable; loop: V3[]; flat: V2[]; holes: V3[][];
+    /** Where the piece lies in the part's flat: the turn (and mirror) and shift from its own `flat`, as numbers. */
+    place?: { m: boolean; c: number; s: number; t: V2 };
+}
 
 export interface Fitted {
     /** The mesh the parts are made of: the input, with triangles split where seams were cut straight. */
@@ -63,6 +68,24 @@ export interface Fitted {
 }
 
 const area2 = (l: V2[]): number => { let a = 0; for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; };
+
+/** The rigid motion (a turn, a shift, and a mirror if that fits better) carrying `a` onto `b`, least squares. */
+function rigidPlace(a: V2[], b: V2[]): { m: boolean; c: number; s: number; t: V2 } {
+    const n = a.length;
+    let best: { m: boolean; c: number; s: number; t: V2; r: number } | undefined;
+    for (const m of [false, true]) {
+        const am = a.map(([x, y]): V2 => [m ? -x : x, y]);
+        const ca = am.reduce((c, p) => [c[0] + p[0] / n, c[1] + p[1] / n], [0, 0]), cb = b.reduce((c, p) => [c[0] + p[0] / n, c[1] + p[1] / n], [0, 0]);
+        let sc = 0, ss = 0;
+        for (let i = 0; i < n; i++) { const x = am[i][0] - ca[0], y = am[i][1] - ca[1], u = b[i][0] - cb[0], v = b[i][1] - cb[1]; sc += x * u + y * v; ss += x * v - y * u; }
+        const th = Math.atan2(ss, sc), c = Math.cos(th), s = Math.sin(th);
+        const t: V2 = [cb[0] - (c * ca[0] - s * ca[1]), cb[1] - (s * ca[0] + c * ca[1])];
+        const r = am.reduce((e, [x, y], i) => e + (c * x - s * y + t[0] - b[i][0]) ** 2 + (s * x + c * y + t[1] - b[i][1]) ** 2, 0);
+        if (!best || r < best.r) best = { m, c, s, t, r };
+    }
+    const { m, c, s, t } = best!;
+    return { m, c, s, t };
+}
 
 /** Ramer–Douglas–Peucker on an open run of flat points (ends kept): the indices kept. */
 function thin(pts: V2[], tol: number): number[] {
@@ -250,6 +273,9 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
             }
             return { flat: keep.map((i) => flat[i]), verts: keep.map((i) => loop.verts[i]), seam: keep.map((i) => loop.seam[i]) };
         };
+        // A hole narrower than the gap (a sliver between two runs of a cut, say) stands for less than the fit
+        // misses by, as a part that narrow is left off: it is not cut, and its sides are not glued.
+        loops.splice(1, loops.length - 1, ...loops.slice(1).filter((l) => !narrowerThan([l.flat], opts.gap)));
         // Thinning may cut across a narrow neck, or flatten a thin part to a line: thin less where the
         // outline would cross itself or keep fewer than three corners.
         const thinned = loops.map((loop) => {
@@ -287,8 +313,14 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
         let members: NetMember[] | undefined;
         if (count > 1) {
             members = [...new Set(piece.tris.map((t) => member[t]))].map((mi) => {
-                const ls = traceLoops(top, singles[mi].piece, member).loops.sort((a, b) => Math.abs(area2(b.flat)) - Math.abs(area2(a.flat)));
-                return { surface: fits[singles[mi].chart].surface, loop: ls[0].verts.map((v) => vtx(top.mesh, v)), flat: ls[0].flat, holes: ls.slice(1).map((l) => l.verts.map((v) => vtx(top.mesh, v))) };
+                const ls = traceLoops(top, singles[mi].piece, member).loops.sort((a, b) => Math.abs(area2(b.flat)) - Math.abs(area2(a.flat)))
+                    .filter((l, i) => i === 0 || !narrowerThan([l.flat], opts.gap));
+                // The piece's place in the part: its own triangles' corners onto the same corners in the net (as cut).
+                const own = singles[mi].piece, at = new Map<number, number>();
+                piece.tris.forEach((t, i) => at.set(t, i));
+                const from: V2[] = [], to: V2[] = [];
+                own.tris.forEach((t, i) => { const j = at.get(t); if (j !== undefined) for (let k = 0; k < 3; k++) { from.push(own.corners[3 * i + k]); to.push(fix(piece.corners[3 * j + k])); } });
+                return { surface: fits[singles[mi].chart].surface, loop: ls[0].verts.map((v) => vtx(top.mesh, v)), flat: ls[0].flat, holes: ls.slice(1).map((l) => l.verts.map((v) => vtx(top.mesh, v))), place: rigidPlace(from, to) };
             });
         }
         // Mirrored: a slit's flap goes on the side that runs one way along the half's vertices, the other way on the

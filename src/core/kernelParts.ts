@@ -4,7 +4,7 @@
  * by the kernel's `unfold`, which says whether the flat part is exact. The
  * kernel's own triangles of the face come back for the Parts view.
  */
-import { fitRigid, kernelPieceNow, kernelReady, type KernelCorners } from './kernelBridge';
+import { kernelPieceNow, kernelReady, type KernelCorners } from './kernelBridge';
 export { kernelReady };
 import type { NetMember } from './fitted';
 import type { V2, V3 } from './vec';
@@ -105,52 +105,11 @@ function build(q: PartResult, top: MeshTopology): KernelCut {
             c.outer.forEach((x, i) => add(m.loop[i], x && move(x)));
             c.holes.forEach((h, hi) => h.forEach((x, i) => add(m.holes[hi][i], x && move(x))));
         };
-        if (!q.members) placeAll(pieces[0], laid[0], (p) => p);
-        else {
-            // A net: each piece moved rigidly into the part, by the corners whose place in the part is known: first the
-            // part's outline (a corner it passes once), then the corners of pieces already placed (along the folds).
-            const known = new Map<string, V2[]>();
-            const outlineEdge = new Set<string>();
-            for (const g of q.glue ?? []) g.v.forEach((v, i) => {
-                const k = key(vtx(top.mesh, v)), k2 = key(vtx(top.mesh, g.v[(i + 1) % g.v.length]));
-                known.set(k, [...(known.get(k) ?? []), g.flat[i]]);
-                outlineEdge.add(`${k}|${k2}`); outlineEdge.add(`${k2}|${k}`);
-            });
-            const one = (p: V3): V2 | undefined => { const c = known.get(key(p)); return c?.length === 1 ? c[0] : undefined; };
-            // A fold: an edge two pieces share that is not on the part's outline. Its ends' places in the part, by each piece placed.
-            const foldEnds = new Map<string, V2>();
-            const moves: ((p: V2) => V2)[] = [];
-            // Each piece's loops (outline, then holes) with the kernel's corners on them.
-            const rings = pieces.map((m, j) => [{ p: m.loop, c: laid[j].outer }, ...m.holes.map((h, hi) => ({ p: h, c: laid[j].holes[hi] }))]);
-            const edgesOf = (j: number): Set<string> => new Set(rings[j].flatMap(({ p }) => p.map((x, i) => `${key(x)}|${key(p[(i + 1) % p.length])}`)));
-            for (let progress = true; progress;) {
-                progress = false;
-                pieces.forEach((m, j) => {
-                    if (moves[j]) return;
-                    const pairs: [V2, V2][] = [];
-                    for (const { p, c } of rings[j]) p.forEach((x, i) => {
-                        const t = one(x) ?? foldEnds.get(`${j}:${key(x)}`);
-                        if (t && c[i]) pairs.push([c[i]!, t]);
-                    });
-                    if (pairs.length < 2) return;
-                    const move = fitRigid(pairs.map((x) => x[0]), pairs.map((x) => x[1]));
-                    moves[j] = move;
-                    placeAll(m, laid[j], move);
-                    // The pieces across its folds learn where the fold's ends are.
-                    pieces.forEach((_, jj) => {
-                        if (moves[jj]) return;
-                        const theirs = edgesOf(jj);
-                        for (const { p, c } of rings[j]) for (let i = 0; i < p.length; i++) {
-                            const i2 = (i + 1) % p.length, a = key(p[i]), b = key(p[i2]);
-                            if (outlineEdge.has(`${a}|${b}`) || !(theirs.has(`${b}|${a}`) || theirs.has(`${a}|${b}`))) continue;
-                            if (c[i]) foldEnds.set(`${jj}:${a}`, move(c[i]!));
-                            if (c[i2]) foldEnds.set(`${jj}:${b}`, move(c[i2]!));
-                        }
-                    });
-                    progress = true;
-                });
-            }
-        }
+        // Each piece where sheet-parts laid it in the part (a net's pieces by their place in the net).
+        pieces.forEach((m, j) => {
+            const f = m.place;
+            placeAll(m, laid[j], f ? ([x0, y]) => { const x = f.m ? -x0 : x0; return [f.c * x - f.s * y + f.t[0], f.s * x + f.c * y + f.t[1]]; } : (p) => p);
+        });
         const all = new Float32Array(tris.reduce((n, t) => n + t.length, 0));
         let o = 0; for (const t of tris) { all.set(t, o); o += t.length; }
         // Each corner of the outline takes the kernel's place nearest where sheet-parts laid it.
