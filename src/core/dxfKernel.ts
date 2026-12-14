@@ -3,7 +3,8 @@
  * each sheet a kernel page (`sheetPages`) drawn by `paperPageDxf`, the
  * sheets side by side `gapBetweenSheets` apart, written by `writeDxf`
  * (AutoCAD 2000, millimeters). The kernel puts every number on its `text`
- * layer; seam numbers are moved to a `seam` layer of their own.
+ * layer; seam numbers are moved to a `seam` layer of their own (kernel#432
+ * asks for a layer per text kind).
  */
 import { paperPageDxf, writeDxf, type DxfDrawing, type DxfEntity } from '@commonplace-technologies/kernel-dxf';
 import type { SheetPart } from './export';
