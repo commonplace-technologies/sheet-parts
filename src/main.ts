@@ -9,7 +9,7 @@ import './sheet-parts.css';
 import { View } from './view/view';
 import { modelDrawing, partColor, partsDrawing } from './draw';
 import type { KernelPartInfo } from './core/kernelParts';
-import { sheetSvg, toDxf } from './core/export';
+import { sheetSvg } from './core/export';
 import { bounds, yUpToZUp, type TriMesh } from './core/mesh';
 import { readMeshFile } from './core/obj';
 import { DEFAULTS, scaleMesh, type Params, type Result } from './core/pipeline';
@@ -334,8 +334,17 @@ function download(name: string, text: string | Uint8Array<ArrayBuffer>, type: st
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 const baseName = (): string => (meshName.replace(/\.[^.]+$/, '') || 'parts').replace(/[^\w-]+/g, '-');
-$('export-dxf').addEventListener('click', () => {
-    if (result) download(`${baseName()}-sheets.dxf`, toDxf(result.drawn, result.sheets, 50), 'application/dxf');
+// Every sheet file is written by the kernel (loaded when first asked for): DXF by kernel-dxf, SVG and PDF by its page writers.
+$('export-dxf').addEventListener('click', async () => {
+    if (!result) return;
+    const r = result, { toDxfKernel } = await import('./core/dxfKernel');
+    download(`${baseName()}-sheets.dxf`, toDxfKernel(r.drawn, r.sheets, 50), 'application/dxf');
+});
+$('export-pdf').addEventListener('click', async () => {
+    if (!result) return;
+    const r = result, [{ paperPagesPDF }, { sheetPages }] = await Promise.all([import('@commonplace-technologies/kernel'), import('./core/sheetPages')]);
+    const pdf = paperPagesPDF(sheetPages(r.drawn, r.sheets), `${baseName()} · sheets`);
+    download(`${baseName()}-sheets.pdf`, Uint8Array.from(pdf, (c) => c.charCodeAt(0)), 'application/pdf');
 });
 $('export-book').addEventListener('click', () => {
     if (!result) return;
@@ -350,9 +359,10 @@ $('export-book').addEventListener('click', () => {
     };
     w.postMessage({ result, title: meshName.replace(/\.[^.]+$/, '') || 'Parts', material: materialSelect.value });
 });
-$('export-svg').addEventListener('click', () => {
+$('export-svg').addEventListener('click', async () => {
     if (!result) return;
-    for (let s = 0; s < result.sheets.count; s++) download(`${baseName()}-sheet-${s + 1}.svg`, sheetSvg(result.drawn, result.sheets, s, true), 'image/svg+xml');
+    const r = result, [{ paperPageSVG }, { sheetPages }] = await Promise.all([import('@commonplace-technologies/kernel'), import('./core/sheetPages')]);
+    sheetPages(r.drawn, r.sheets).forEach((page, s) => download(`${baseName()}-sheet-${s + 1}.svg`, paperPageSVG(page), 'image/svg+xml'));
 });
 
 function open(name: string, m: TriMesh, units?: string, parts?: number, up?: 'y' | 'z'): void {

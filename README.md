@@ -57,12 +57,16 @@ name shown on the page comes from one place, `src/core/method.ts`.
    alternating by seam. Parts are turned to their smallest bounding box with
    rotating calipers over the convex hull (Andrew's monotone chain), then
    packed onto sheets in shelves.
-7. **DXF.** Release 12 DXF, millimeters, one layer per line kind: `CUT`,
-   `SCORE`, `VALLEY`, `MOUNTAIN`, `TEXT` (part numbers), `SEAM`, `SHEET`.
-   Every glued edge is numbered on the `SEAM` layer, set along the edge
-   just inside the part, and the edge it glues to on the other part carries
-   the same number. A run of edges that glue to one run of another part
-   shares one number; inside a folded net a number never wraps a corner.
+7. **Sheet files, written by the kernel.** Each sheet is a Commonplace
+   kernel page (`src/core/sheetPages.ts`): *Export DXF* is written by
+   kernel-dxf (`paperPageDxf`, `writeDxf`; AutoCAD 2000, millimeters),
+   *Export SVG* by `paperPageSVG`, *Sheets (PDF)* by `paperPagesPDF`.
+   Layers: `cut`, `score` (flap bases), `valley`, `mountain`, `guide` (the
+   sheet), `text` (part numbers) and `seam`. Every glued edge is numbered,
+   set along the edge just inside the part, and the edge it glues to on the
+   other part carries the same number. A run of edges that glue to one run
+   of another part shares one number; inside a folded net a number never
+   wraps a corner.
 
 8. **Assembly book.** *Assembly book (PDF)* writes the pages a builder
    follows (`src/core/book.ts`): a cover with the totals and the model

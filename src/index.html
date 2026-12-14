@@ -16,7 +16,7 @@
     <label class="field"><span class="house-cell-label">Sample</span> <span class="house-select house-select--compact"><select id="sample" class="house-input house-input--compact"></select></span></label>
     <label class="house-button house-button--compact" for="file">Open OBJ or STL…</label>
     <input type="file" id="file" accept=".obj,.stl" class="visually-hidden">
-    <button id="export-dxf" type="button" class="house-button house-button--prominent house-button--compact">Export DXF</button>
+    <button id="export-dxf" type="button" class="house-button house-button--prominent house-button--compact" title="Written by the Commonplace kernel's DXF writer (AutoCAD 2000).">Export DXF</button>
   </div>
 </header>
 <main>
@@ -66,7 +66,7 @@
               <label class="house-field" id="crease-field"><span class="house-control-label">Seams follow creases</span>
                 <span class="house-slider-row"><input id="crease" class="house-slider" type="range" min="0" max="1" step="0.1" value="0"><output class="house-slider-readout" for="crease" id="crease-out">Off</output></span>
                 <span class="house-field-hint">Pulls seams into the model's valleys (and, half as much, onto its ridges), where a joint reads as intended.</span></label>
-              <label class="house-checkbox house-checkbox--compact" id="kernelfit-field" title="Planes, cylinders and cones fitted by the Commonplace kernel's surface fitter (minimax) instead of Sheet Parts' own. On the 20-model corpus: 1.6% fewer parts, 2.6 times the fitting time."><input type="checkbox" id="kernelfit"><span class="house-checkbox-box"></span><span>Fit with the kernel</span></label>
+              <label class="house-checkbox house-checkbox--compact" id="kernelfit-field" title="Planes, cylinders and cones fitted by the Commonplace kernel's surface fitter (minimax) instead of Sheet Parts' own (off: ours). On the 20-model corpus: 1.6% fewer parts, 2.6 times the fitting time."><input type="checkbox" id="kernelfit" checked><span class="house-checkbox-box"></span><span>Fit with the kernel</span></label>
               <label class="house-checkbox house-checkbox--compact" id="fold-field" title="Neighbouring pieces stay joined by a fold where their seam lies flat the same way on both (within 0.5 mm), so one part holds several pieces."><input type="checkbox" id="fold" checked><span class="house-checkbox-box"></span><span>Fold pieces together into nets</span></label>
               <label class="house-field" id="hinge-field"><span class="house-control-label">Shortest fold</span>
                 <span class="house-slider-row"><input id="hinge" class="house-slider" type="range" min="0" max="3" step="0.25" value="0"><output class="house-slider-readout" for="hinge" id="hinge-out">Any</output></span>
@@ -112,7 +112,8 @@
               <p class="house-field-hint" id="too-tight" hidden></p>
               <p class="house-field-hint" id="kernel-line" hidden></p>
               <div class="house-table-wrap"><table class="house-table parts-table"><thead><tr><th>Part</th><th class="house-num">Flat size, mm</th><th class="house-num">Gap, mm</th><th>Kernel</th><th>Note</th></tr></thead><tbody id="parts-body"></tbody></table></div>
-              <button id="export-svg" type="button" class="house-button house-button--compact">Export SVG</button>
+              <button id="export-svg" type="button" class="house-button house-button--compact" title="One SVG per sheet, written by the Commonplace kernel.">Export SVG</button>
+              <button id="export-pdf" type="button" class="house-button house-button--compact" title="The sheets at full size, one page each, written by the Commonplace kernel.">Sheets (PDF)</button>
               <button id="export-book" type="button" class="house-button house-button--compact" title="A PDF to build from: the model with its part numbers, one step per part in gluing order, and a map of each sheet.">Assembly book (PDF)</button>
             </div>
           </section>

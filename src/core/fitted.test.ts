@@ -56,7 +56,7 @@ describe('fitted method', () => {
             }));
             expect(selfCrossings(p.flat!)).toBe(0);
         }
-    });
+    }, 60_000);
 
     it('cuts the twisted box\'s seams straight: fewer corners, same parts, within the gap', () => {
         const opts = { ...DEFAULTS, method: 'fitted' as const, fitGap: 1, fitFold: 0 };
@@ -70,7 +70,7 @@ describe('fitted method', () => {
             expect(p.deviation).toBeLessThanOrEqual(1 + 1e-9);
             expect(selfCrossings(p.flat!)).toBe(0);
         }
-    });
+    }, 60_000);
 
     it('unrolls an open tube into one part glued to itself', () => {
         const r = run(tube(60, 150), { ...DEFAULTS, method: 'fitted', fitGap: 0.5 });

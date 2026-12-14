@@ -1,9 +1,7 @@
 /**
- * Writes the sheets out: a DXF (release 12 ASCII, POLYLINE and TEXT
- * entities, which every cutter's software reads) and an SVG per sheet.
- * Layers: CUT (the cut path), SCORE (flap bases), VALLEY and MOUNTAIN
- * (bend lines), TEXT (part numbers), SEAM (seam numbers along each glued
- * side, the same number on both parts), SHEET (the stock's outline).
+ * A part as cut (`SheetPart`), and the sheets drawn for the page's sheet
+ * view (`sheetSvg`, colored through CSS variables). The files are written
+ * by the Commonplace kernel: `sheetPages.ts` (SVG, PDF) and `dxfKernel.ts`.
  */
 import type { SeamLabel } from './joins';
 import type { Placed, Sheets } from './layout';
@@ -27,56 +25,16 @@ export interface SheetPart {
 }
 
 /** A seam label's direction on the sheet, degrees, turned so the text never reads upside down. */
-function sheetAngle(l: SeamLabel, pl: Placed): number {
+export function sheetAngle(l: SeamLabel, pl: Placed): number {
     let a = ((l.angle + pl.angle) * 180) / Math.PI;
     a = ((a % 360) + 360) % 360;
     if (a > 90 && a <= 270) a -= 180;
     return a > 180 ? a - 360 : a;
 }
 
-const LAYERS: [string, number][] = [['CUT', 7], ['SCORE', 5], ['VALLEY', 3], ['MOUNTAIN', 1], ['TEXT', 2], ['SEAM', 4], ['SHEET', 8]];
 const f = (x: number): string => (Math.abs(x) < 1e-12 ? '0' : x.toFixed(6));
 
-export function toDxf(parts: SheetPart[], sheets: Sheets, gapBetweenSheets: number): string {
-    const out: string[] = [];
-    const g = (code: number, value: string | number): void => { out.push(String(code).padStart(3), String(value)); };
-    g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(0, 'ENDSEC');
-    g(0, 'SECTION'); g(2, 'TABLES'); g(0, 'TABLE'); g(2, 'LAYER'); g(70, LAYERS.length);
-    for (const [name, color] of LAYERS) { g(0, 'LAYER'); g(2, name); g(70, 0); g(62, color); g(6, 'CONTINUOUS'); }
-    g(0, 'ENDTAB'); g(0, 'ENDSEC');
-    g(0, 'SECTION'); g(2, 'ENTITIES');
-    const shift = (s: number): number => s * (sheets.width + gapBetweenSheets);
-    const poly = (layer: string, pts: V2[], closed: boolean, dx: number): void => {
-        g(0, 'POLYLINE'); g(8, layer); g(66, 1); g(10, 0); g(20, 0); g(70, closed ? 1 : 0);
-        for (const p of pts) { g(0, 'VERTEX'); g(8, layer); g(10, f(p[0] + dx)); g(20, f(p[1])); }
-        g(0, 'SEQEND'); g(8, layer);
-    };
-    for (let s = 0; s < sheets.count; s++) {
-        const dx = shift(s);
-        poly('SHEET', [[0, 0], [sheets.width, 0], [sheets.width, sheets.height], [0, sheets.height]], true, dx);
-    }
-    for (const pl of sheets.placed) {
-        const part = parts[pl.part], dx = shift(pl.sheet);
-        const t = (p: V2): V2 => toSheet(p, pl);
-        poly('CUT', part.cut.map(t), true, dx);
-        for (const h of part.holes ?? []) poly('CUT', h.map(t), true, dx);
-        for (const [layer, lines] of [['SCORE', part.score], ['VALLEY', part.valley], ['MOUNTAIN', part.mountain]] as const) {
-            for (const [a, b] of lines) poly(layer, [t(a), t(b)], false, dx);
-        }
-        const at = t(part.labelAt);
-        g(0, 'TEXT'); g(8, 'TEXT'); g(10, f(at[0] + dx)); g(20, f(at[1])); g(40, f(part.labelHeight)); g(1, part.label);
-        g(72, 1); g(73, 2); g(11, f(at[0] + dx)); g(21, f(at[1]));
-        for (const l of part.seamLabels ?? []) {
-            const q = t(l.at);
-            g(0, 'TEXT'); g(8, 'SEAM'); g(10, f(q[0] + dx)); g(20, f(q[1])); g(40, f(l.height)); g(1, l.text);
-            g(50, f(sheetAngle(l, pl))); g(72, 1); g(73, 2); g(11, f(q[0] + dx)); g(21, f(q[1]));
-        }
-    }
-    g(0, 'ENDSEC'); g(0, 'EOF');
-    return out.join('\r\n') + '\r\n';
-}
-
-/** One sheet as SVG, in the model's units (y up, flipped for SVG), lines colored by layer through CSS variables with plain fallbacks. */
+/** One sheet as SVG for the page (y up, flipped for SVG), lines colored by layer through CSS variables with plain fallbacks. */
 export function sheetSvg(parts: SheetPart[], sheets: Sheets, sheet: number, forExport: boolean): string {
     const W = sheets.width, H = sheets.height;
     const y = (v: number): number => H - v;

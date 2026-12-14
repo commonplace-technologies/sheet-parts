@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { toDxf } from './export';
+import { sheetsDrawing, toDxfKernel } from './dxfKernel';
 import { DEFAULTS, run } from './pipeline';
 import { scoreTriangulation, spanPolygon } from './patch';
 import { box, egg, tube, twistedBox } from './samples';
@@ -100,12 +100,14 @@ describe('the whole pipeline', () => {
         for (const p of r.parts) expect(p.problem).toBeUndefined();
     });
 
-    it('writes a DXF with one closed polyline per part and per sheet', () => {
+    it('writes a DXF through the kernel with one closed cut per part and an outline per sheet', () => {
         const r = run(box(120, 80, 60), DEFAULTS);
-        const dxf = toDxf(r.drawn, r.sheets, 50);
-        const closedCut = dxf.split('\r\n').filter((l, i, a) => l === 'POLYLINE' && a[i + 2] === 'CUT').length;
-        expect(closedCut).toBe(6);
-        expect(dxf.endsWith('EOF\r\n')).toBe(true);
+        const d = sheetsDrawing(r.drawn, r.sheets, 50);
+        expect(d.entities.filter((e) => e.kind === 'polyline' && e.layer === 'cut' && e.closed).length).toBe(6);
+        expect(d.entities.filter((e) => e.layer === 'guide').length).toBe(r.sheets.count);
+        const dxf = toDxfKernel(r.drawn, r.sheets, 50);
+        expect(dxf).toContain('AC1015');
+        expect(dxf.trimEnd().endsWith('EOF')).toBe(true);
     });
 });
 
