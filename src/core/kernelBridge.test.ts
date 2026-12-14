@@ -29,3 +29,46 @@ describe('kernelPiece on a cone', () => {
         }, 30_000);
     }
 });
+
+describe('kernelPiece on a closed cap', () => {
+    it('lays flat a cone cap whose slit stops short of the apex, slit run to the apex', async () => {
+        // Half-angle 30°: a full turn on the cone is half a turn flat. The rim at 40 + wave, slit at angle 0.
+        const half = Math.PI / 6, sa = Math.sin(half), ca = Math.cos(half), n = 36;
+        const s: Developable = { kind: 'cone', apex: [0, 0, 0], axis: [0, 0, 1], halfAngle: half };
+        const g = (t: number) => 40 + 4 * Math.sin(3 * t);
+        const loop: V3[] = [], flat: V2[] = [], rim: V2[] = [];
+        for (let i = 0; i <= n; i++) {
+            const t = (2 * Math.PI * i) / n;
+            loop.push([g(t) * sa * Math.cos(t), g(t) * sa * Math.sin(t), g(t) * ca]);
+            flat.push([g(t) * Math.cos(t * sa), g(t) * Math.sin(t * sa)]);
+        }
+        rim.push(...flat);
+        // The slit's far end, on the model 6 along the seam ruling; flat it sits across the apex, as a mesh cut leaves it.
+        loop.push([6 * sa, 0, 6 * ca]);
+        flat.push([0, -6]);
+        const r = await kernelPiece(loop, flat, s, 0.001);
+        if (!r.ok) throw new Error(r.reason);
+        expect(r.piece.exact).toBe(true);
+        expect(Math.abs(r.piece.area / area([...rim, [0, 0]]) - 1)).toBeLessThan(1e-2);
+    }, 30_000);
+});
+
+describe('kernelPiece on a holed band', () => {
+    it('lays flat a cylinder band that turns all the way round with a hole, cut between holes', async () => {
+        const R = 20, H = 30, n = 36;
+        const s: Developable = { kind: 'cylinder', center: [0, 0, 0], axis: [0, 0, 1], radius: R };
+        const at = (t: number, z: number): V3 => [R * Math.cos(t), R * Math.sin(t), z];
+        const loop: V3[] = [], flat: V2[] = [];
+        for (let i = 0; i <= n; i++) { const t = (2 * Math.PI * i) / n; loop.push(at(t, 0)); flat.push([R * t, 0]); }
+        for (let i = n; i >= 0; i--) { const t = (2 * Math.PI * i) / n; loop.push(at(t, H)); flat.push([R * t, H]); }
+        // The hole where the even cuts would fall (a third of the way round).
+        const t0 = (2 * Math.PI) / 3 - 0.15, t1 = t0 + 0.3;
+        const hole: V3[] = [at(t0, 10), at(t0, 20), at(t1, 20), at(t1, 10)];
+        const r = await kernelPiece(loop, flat, s, 0.001, false, [hole]);
+        if (!r.ok) throw new Error(r.reason);
+        expect(r.piece.exact).toBe(true);
+        expect(r.piece.strips).toBeGreaterThan(1);
+        const want = 2 * Math.PI * R * H - R * 0.3 * 10;
+        expect(Math.abs(r.piece.area / want - 1)).toBeLessThan(1e-2);
+    }, 30_000);
+});

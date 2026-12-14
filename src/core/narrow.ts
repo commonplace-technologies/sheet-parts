@@ -24,7 +24,9 @@ function inside(p: V2, loops: V2[][]): boolean {
 
 /** Whether every point of the part (outer loop first, then holes) lies within `gap / 2` of its edge. Sampled on a grid of `gap / 8`. */
 export function narrowerThan(loops: V2[][], gap: number): boolean {
-    if (!(gap > 0) || !loops.length || loops[0].length < 3) return false;
+    if (!(gap > 0) || !loops.length) return false;
+    // An outline of fewer than three corners has no width at all.
+    if (loops[0].length < 3) return true;
     const half = gap / 2, step = gap / 8;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const [x, y] of loops[0]) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }

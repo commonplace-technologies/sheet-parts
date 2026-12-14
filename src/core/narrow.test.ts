@@ -13,5 +13,6 @@ describe('narrowerThan', () => {
         expect(narrowerThan([ring(50), ring(47).reverse()], 4)).toBe(true);
         expect(narrowerThan([ring(50), ring(40).reverse()], 4)).toBe(false);
     });
+    it('an outline of fewer than three corners is', () => expect(narrowerThan([[[0, 0], [30, 0]]], 4)).toBe(true));
     it('no gap leaves nothing off', () => expect(narrowerThan([rect(1, 1)], 0)).toBe(false));
 });

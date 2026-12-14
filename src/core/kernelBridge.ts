@@ -21,6 +21,8 @@ import { cross, dot, sub, unit, type V2, type V3 } from './vec';
 export interface KernelPiece {
     /** The flat outline(s), model units: the first is the outer loop. */
     loops: V2[][];
+    /** Flat area, model units²: each face's outer loop less its holes. */
+    area: number;
     /** Largest edge-length strain the kernel measured: 0 when exact. */
     strain: number;
     exact: boolean;
@@ -73,6 +75,7 @@ const area = (l: V2[]): number => { let a = 0; for (let i = 0; i < l.length; i++
 export function partDocument(loop: V3[], flat: V2[], s: Developable, metersPerUnit: number, holes: V3[][] = []): { docs: object[] } | { reason: string } {
     const k = metersPerUnit;
     if (loop.length < 3) return { reason: 'its outline has fewer than three corners' };
+    if (s.kind === 'cone') ({ loop, flat } = slitToApex(loop, flat, s));
     if (s.kind === 'plane') {
         const u = unit(cross(s.normal, Math.abs(s.normal[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])), v = cross(s.normal, u);
         const onPlane = (l: V3[]): V3[] => l.map((p): V3 => { const e = dot(p, s.normal) - s.d; return [p[0] - e * s.normal[0], p[1] - e * s.normal[1], p[2] - e * s.normal[2]]; });
@@ -151,21 +154,103 @@ export function partDocument(loop: V3[], flat: V2[], s: Developable, metersPerUn
     const strips = Math.max(1, Math.ceil((tMax - tMin) / ((2 * Math.PI) / 3) - 1e-9));
     const inner = holes.filter((h) => h.length >= 3);
     if (inner.length) {
-        // A holed piece stays one face (strips would cut through the hole): the kernel lays a face flat up to a whole turn.
-        if (tMax - tMin >= 2 * Math.PI - 1e-6) return { reason: 'it has a hole and turns all the way round' };
-        // A hole's corners in the outer loop's (angle, distance): the angle of each point about the axis, taken
-        // within half a turn of the outline's middle, and its place along the generator.
+        // A hole's corners in the outer loop's (angle, distance): the angle of each point about the axis, and its
+        // place along the generator. A part that turns all the way round covers an angle more than once (at
+        // different places along the generator), so each hole takes the turn that puts it inside the outline.
         const mid = (tMin + tMax) / 2;
-        const holeTG = inner.map((h) => h.map((p): V2 => {
-            const q = sub(p, base);
-            let t = Math.atan2(dot(q, e2), dot(q, e1));
-            while (t - mid > Math.PI) t -= 2 * Math.PI; while (mid - t > Math.PI) t += 2 * Math.PI;
-            return [t, s.kind === 'cylinder' ? dot(q, a) : Math.hypot(q[0], q[1], q[2])];
-        }));
-        return { docs: [railFace(pts, s, k, gPad, holeTG)] };
+        const holeTG = inner.map((h) => {
+            const tg0 = h.map((p): V2 => {
+                const q = sub(p, base);
+                let t = Math.atan2(dot(q, e2), dot(q, e1));
+                while (t - mid > Math.PI) t -= 2 * Math.PI; while (mid - t > Math.PI) t += 2 * Math.PI;
+                return [t, s.kind === 'cylinder' ? dot(q, a) : Math.hypot(q[0], q[1], q[2])];
+            });
+            if (tMax - tMin < 2 * Math.PI - 1e-6) return tg0;
+            // Unwrap the hole's own angles, then shift it by whole turns until it lies inside the outline.
+            for (let i = 1; i < tg0.length; i++) { while (tg0[i][0] - tg0[i - 1][0] > Math.PI) tg0[i][0] -= 2 * Math.PI; while (tg0[i - 1][0] - tg0[i][0] > Math.PI) tg0[i][0] += 2 * Math.PI; }
+            const turns = Array.from({ length: 2 * Math.ceil((tMax - tMin) / (2 * Math.PI)) + 3 }, (_, i) => i - Math.ceil((tMax - tMin) / (2 * Math.PI)) - 1);
+            const best = turns.map((k) => ({ k, n: tg0.filter(([t, g]) => insidePoly([t + 2 * Math.PI * k, g], pts)).length })).sort((x, y) => y.n - x.n)[0];
+            return tg0.map(([t, g]): V2 => [t + 2 * Math.PI * best.k, g]);
+        });
+        // A holed piece that turns less than a whole turn stays one face (the kernel lays a face flat up to a whole turn).
+        if (tMax - tMin < 2 * Math.PI - 1e-6) return { docs: [railFace(pts, s, k, gPad, holeTG)] };
+        // All the way round: strips, cut along rulings that miss every hole, each hole in the strip that holds it.
+        const spans = holeTG.map((h) => [Math.min(...h.map((x) => x[0])), Math.max(...h.map((x) => x[0]))]);
+        const n = Math.max(2, Math.ceil((tMax - tMin) / ((2 * Math.PI) / 3) - 1e-9));
+        const room = 1e-4 * (tMax - tMin);
+        const cuts: number[] = [];
+        for (let i = 1; i < n; i++) {
+            let c = tMin + ((tMax - tMin) * i) / n;
+            // Move the cut off any hole it would run through, to the nearer side of it (and of any hole that side meets).
+            for (let tries = 0; tries < spans.length + 1; tries++) {
+                const hit = spans.find(([lo, hi]) => c >= lo - room && c <= hi + room);
+                if (!hit) break;
+                c = c - hit[0] <= hit[1] - c ? hit[0] - 2 * room : hit[1] + 2 * room;
+            }
+            if (spans.some(([lo, hi]) => c >= lo - room && c <= hi + room)) return { reason: 'it has a hole and turns all the way round, and no ruling between its holes cuts it' };
+            cuts.push(c);
+        }
+        cuts.sort((x, y) => x - y);
+        const bounds = [tMin, ...cuts, tMax];
+        const docs: object[] = [];
+        for (let i = 0; i + 1 < bounds.length; i++) {
+            const lo = bounds[i], hi = bounds[i + 1];
+            if (hi - lo >= 2 * Math.PI - 1e-6) return { reason: 'it has a hole and turns all the way round, and its holes leave no room to cut it' };
+            const poly = clipStrip(pts, lo, hi);
+            if (poly.length < 3) continue;
+            const mine = holeTG.filter((_, j) => spans[j][0] > lo && spans[j][1] < hi);
+            docs.push(railFace(poly, s, k, gPad, mine));
+        }
+        return { docs };
     }
     const polys = strips === 1 ? [pts] : Array.from({ length: strips }, (_, i) => clipStrip(pts, tMin + ((tMax - tMin) * i) / strips, tMin + ((tMax - tMin) * (i + 1)) / strips)).filter((q) => q.length >= 3);
     return { docs: polys.map((poly) => railFace(poly, s, k, gPad)) };
+}
+
+/**
+ * A cone piece that surrounds its apex (a closed cap) lies flat only with a
+ * slit from its edge to the apex: the cone's full turn is less than a turn
+ * flat. Sheet-parts cuts it along mesh edges, which stop short of the apex,
+ * so its flat outline runs in from one corner and back out to the same
+ * corner on the model. That run becomes a slit along the ruling to the
+ * apex: the cap's outline as it must be cut to close up exactly.
+ */
+export function slitToApex(loop: V3[], flat: V2[], s: Developable & { kind: 'cone' }): { loop: V3[]; flat: V2[] } {
+    const n = flat.length;
+    const reach = Math.max(...flat.map((q) => Math.hypot(q[0], q[1])));
+    if (flat.some((q) => Math.hypot(q[0], q[1]) <= 1e-9 * reach)) return { loop, flat };
+    // Winding of the flat outline about the origin (the apex): a cap goes round it once.
+    let w = 0;
+    for (let i = 0; i < n; i++) {
+        const p = flat[i], q = flat[(i + 1) % n];
+        w += Math.atan2(p[0] * q[1] - p[1] * q[0], p[0] * q[0] + p[1] * q[1]);
+    }
+    if (Math.abs(w) < Math.PI) return { loop, flat };
+    // The slit: two corners at one place on the model; the corners between them run toward the apex.
+    const size = Math.max(...loop.map((p) => Math.hypot(p[0] - loop[0][0], p[1] - loop[0][1], p[2] - loop[0][2])));
+    let best: { i: number; j: number; r: number } | undefined;
+    for (let i = 0; i < n; i++) for (let m = 2; m < n - 1; m++) {
+        const j = (i + m) % n, p = loop[i], q = loop[j];
+        if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) > 1e-9 * size) continue;
+        // The run i+1 .. j-1 is the slit's far side; the shorter its reach from the apex, the better.
+        const r = Math.min(...Array.from({ length: m - 1 }, (_, t) => Math.hypot(...flat[(i + 1 + t) % n])));
+        if (!best || m < (best.j - best.i + n) % n || (m === (best.j - best.i + n) % n && r < best.r)) best = { i, j, r };
+    }
+    if (!best) return { loop, flat };
+    const keep: number[] = [];
+    for (let t = best.j; t !== best.i; t = (t + 1) % n) keep.push(t);
+    keep.push(best.i);
+    return { loop: [...keep.map((t) => loop[t]), s.apex], flat: [...keep.map((t) => flat[t]), [0, 0]] };
+}
+
+/** Even-odd point in polygon. */
+function insidePoly(p: V2, poly: V2[]): boolean {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const a = poly[i], b = poly[j];
+        if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < ((b[0] - a[0]) * (p[1] - a[1])) / (b[1] - a[1]) + a[0]) c = !c;
+    }
+    return c;
 }
 
 /** The part of a polygon in (angle, distance) between two angles (Sutherland–Hodgman). */
@@ -242,7 +327,7 @@ export async function kernelPiece(loop: V3[], flat: V2[], s: Developable, meters
     if ('reason' in made) return { ok: false, reason: made.reason };
     const k = metersPerUnit;
     const loops: V2[][] = [];
-    let strain = 0, exact = true;
+    let strain = 0, exact = true, flatArea = 0;
     const tris: number[] = [];
     for (const doc of made.docs) {
         const read = loadMesh(doc);
@@ -250,9 +335,11 @@ export async function kernelPiece(loop: V3[], flat: V2[], s: Developable, meters
         const laid = unfold(read.mesh, ['f'], { exactOnly: true });
         const piece = laid.islands[0]?.pieces[0];
         if (!piece) return { ok: false, reason: `the kernel did not lay it flat: ${laid.refused[0]?.code ?? 'no piece'}` };
-        loops.push(...piece.loops.map((l) => l.map(([x, y]): V2 => [x / k, y / k])));
+        const mine = piece.loops.map((l) => l.map(([x, y]): V2 => [x / k, y / k]));
+        flatArea += mine.reduce((t, l, i) => t + (i ? -1 : 1) * Math.abs(area(l)), 0);
+        loops.push(...mine);
         strain = Math.max(strain, piece.strain); exact &&= piece.exact;
         if (triangles) { const t = kernelTessellation(read.mesh).selectedFaceTriangles(new Set(['f'])); if (t) for (const x of t) tris.push(x / k); }
     }
-    return { ok: true, piece: { loops, strain, exact, strips: made.docs.length, ...(triangles ? { tris: Float32Array.from(tris) } : {}) } };
+    return { ok: true, piece: { loops, area: flatArea, strain, exact, strips: made.docs.length, ...(triangles ? { tris: Float32Array.from(tris) } : {}) } };
 }

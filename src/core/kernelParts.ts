@@ -25,7 +25,6 @@ export interface KernelPartInfo {
     reason?: string;
 }
 
-const area = (l: [number, number][]): number => { let a = 0; for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; };
 
 /** The kernel's triangles turned to face the way the piece's outline (in the model's own order) does: the face's front is its rails', not the model's. */
 function facing(t: Float32Array, loop: [number, number, number][]): Float32Array {
@@ -63,7 +62,7 @@ export async function kernelParts(parts: PartResult[], top: MeshTopology): Promi
                 const r = await kernelPiece(m.loop, m.flat, m.surface, 0.001, true, m.holes);
                 if (!r.ok) { why = pieces.length > 1 ? `a piece of its net: ${r.reason}` : r.reason; break; }
                 exact &&= r.piece.exact; strain = Math.max(strain, r.piece.strain); strips += r.piece.strips;
-                a += r.piece.loops.reduce((t, l, i) => t + (i > 0 && m.holes.length ? -1 : 1) * Math.abs(area(l)), 0); // a holed piece is one face: its loops after the first are holes
+                a += r.piece.area;
                 if (r.piece.tris) tris.push(facing(r.piece.tris, m.loop));
             }
             if (why) { out.push(no(why)); continue; }
