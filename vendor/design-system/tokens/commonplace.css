@@ -1,3 +1,25 @@
+/* ===========================================================================
+   Commonplace House Style — design/maeda
+   Drop-in runtime layer: design tokens (light + true-dark inversion),
+   base element styles, and the three brand motifs.
+
+   Usage:
+     1. Copy this file and the sibling /fonts directory into your project.
+     2. @import "./commonplace.css";  (or add to your bundler entry)
+     3. Toggle dark mode by adding class "theme-dark" (or "dark") to <html>.
+
+   Tokens are shadcn/ui-compatible: --background, --foreground, --primary,
+   --border, --ring, --destructive, --muted, --accent, chart + sidebar tokens
+   all resolve from the five raw primitives below. Override the five and the
+   whole system follows.
+   =========================================================================== */
+
+/* ---- Typeface (self-hosted, SIL OFL) ---- */
+/* Place the eight .woff2 files in ../fonts relative to this stylesheet.
+   Four weights, each a Leroy pen: 400 pen 00, 500 pen 0, 600 pen 1, 700 pen 3
+   (DR-027). Nothing off that set — 100/200/300/800/900 are not cut and must
+   not be declared; they would synthesize.
+   On macOS/iOS native clients, use SF Pro / SF Mono instead (see HOUSE_STYLE). */
 @font-face {
   font-family: 'Commonplace Gothic';
   src: url('../fonts/CommonplaceGothic-Regular.woff2') format('woff2');
@@ -40,56 +62,98 @@
 }
 
 :root {
-
+  /* === The five raw primitives — everything flows from here === */
   --white:   #ffffff;
-  --gray-20: #d6d6d6;
-  --gray-50: #6f6f6f;
-  --gray-90: #1a1a1a;
-  --black:   #000000;
+  --gray-20: #d6d6d6;  /* hairlines, borders */
+  --gray-50: #6f6f6f;  /* muted text, dividers — WCAG AA 4.5:1 on white */
+  --gray-90: #1a1a1a;  /* body text */
+  --black:   #000000;  /* primary text, emphasis, action */
 
+  /* === Semantic aliases === */
   --text-color:   var(--black);
   --bg-color:     var(--white);
   --border-color: var(--gray-20);
-  --border-strong: var(--gray-50);
+  --border-strong: var(--gray-50);          /* a control's boundary — clears 3:1 (§17) */
   --text-light:   var(--gray-50);
 
-  --danger: #c0362c;
+  /* === Functional safety signal — the ONLY permitted hue === */
+  --danger: #c0362c;  /* destructive / irreversible actions only */
 
+  /* === Type === */
   --font-sans: 'Commonplace Gothic', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --font-mono: var(--font-sans);
-  --text-base: 17px;
+  --font-mono: var(--font-sans);            /* deliberately identical */
+  --text-base: 17px;                        /* reading base */
   --leading-prose: 1.55;
-  --measure: 680px;
-  --tracking-tight: -0.015em;
-  --tracking-chrome: 0.07em;
+  --measure: 680px;                         /* reading column cap */
+  --tracking-tight: -0.015em;               /* headings */
+  --tracking-chrome: 0.07em;                /* uppercase UI labels */
 
+  /* === Rhythm / spacing ===
+     NOTE — do not reintroduce `--spacing`. Tailwind v4 derives its entire
+     numeric scale from that name (`w-7` is `calc(var(--spacing) * 7)`,
+     default 0.25rem), so declaring it here silently rescaled every v4
+     consumer by 4x. The legacy rem trio it belonged to (--spacing 1rem /
+     -lg 2.5rem / -xl 6rem) was an alias of --space-lg / -2xl / -3xl that
+     nothing in the fleet ever read. Removed at v2.2.0; DR-020, issue #89. */
   --space-xxs: 2px;  --space-xs: 4px;  --space-sm: 8px;  --space-md: 12px;
   --space-lg: 16px;  --space-xl: 24px; --space-2xl: 40px; --space-3xl: 96px;
-  --container-pad: 1.5rem;
-  --max-width: 880px;
+  --container-pad: 1.5rem;                   /* container side padding */
+  --max-width: 880px;                        /* web page cap (reading col stays --measure) */
 
-  --frame-bar: 48px;
-  --frame-panel: 280px;
-  --frame-footer: 24px;
-  --frame-float: 8px;
+  /* === The editor frame (§18) — four surfaces, one dimension used twice ===
+     --frame-bar is BOTH the top nav's height and the toolbar's width, so the
+     two hairlines meet in a square at the top-left and the frame reads as one
+     object. Drafter and Modeler each arrived at 48/48 independently; the panel
+     width is the one number this section had to pick (they had 232, 280, 300). */
+  --frame-bar: 48px;                         /* nav height AND toolbar width */
+  --frame-panel: 280px;                      /* settings panel width */
+  --frame-footer: 24px;                      /* footer bar height — one compact row */
+  --frame-float: 8px;                        /* floating frame: gap off the window edge and between surfaces (DR-037) */
 
-  --radius: 0;
+  /* === Shape & motion === */
+  --radius: 0;                              /* flat & square; full=9999px only for circles */
   --hairline: 1px;
   --shadow: none;
   --transition: color 0.15s linear, opacity 0.15s linear;
 
-  --rule-hair:   1px;
-  --rule-object: 1.5px;
-  --rule-frame:  2px;
+  /* === Line-weight grammar (one stroke hierarchy, chrome + the work) === */
+  --rule-hair:   1px;                        /* dividers, hairlines */
+  --rule-object: 1.5px;                      /* object outlines */
+  --rule-frame:  2px;                        /* frames, titleblocks */
 
-  --bg-canvas: #e6e6e6;
+  /* === The work supplies the color: neutral (non-hue) ground behind the
+     user's work, in every app — chrome stays --bg-color (§9a, DR-026) === */
+  --bg-canvas: #e6e6e6;                      /* gray ground so the work reads; still not a color */
 
-  --env-dev: #ecf5fd;
-  --env-staging: #fef7d9;
+  /* === Environment ground (§2): the chrome's ground on a non-production
+     deployment, so dev and staging can never be mistaken for production.
+     Inert until html[data-environment] is set (below); production sets none. */
+  --env-dev: #ecf5fd;                        /* light blue — dev */
+  --env-staging: #fef7d9;                    /* light yellow — staging, PR previews */
 
+  /* === The one admitted hue for the user's own marks: a text selection, and
+     construction geometry — nothing else (§2, amended 2026-09-14) ===
+     Theme-invariant as a selection field: the same blue on either ground; its
+     ink is fixed black rather than --text-color, which would invert to
+     near-white in dark and leave 1.6:1 on the field. A construction LINE in a
+     document view draws --construction, the same blue deepened on the light
+     field (§19, amended 2026-09-25). */
   --selection:     #9cd2ec;
   --selection-ink: #000000;
 
+  /* === Document views (§19, DR-025) =========================================
+     Functional color ON the work, never chrome. The canvas selection is what
+     the interface reports as selected (not --selection, the user's own mark).
+     It has PRIORITY on the work (§19, 2026-10-01): the most vivid color in an
+     ink-and-paper view, so its pairs are measured and pinned by test, not held
+     to the floor, and a color that sits near it carries a second channel;
+     --construction is the user's construction line, --selection deepened on
+     the light field so it clears 3:1 there; the axis triple is one R/G/B for
+     every editor, Okabe-Ito hues tuned per theme (DR-031, v4.2.0), held apart
+     from each other and from the §2 blue under normal, protan, deutan and
+     tritan simulation by test (X may share --danger's hue family, so danger on
+     the work carries a glyph); the minor grid is an ink fraction, so it reads
+     the same on the gray field and on white paper. */
   --canvas-selection: #2687c7;
   --construction: #0f68a2;
   --axis-x: #b5450c;
@@ -97,6 +161,16 @@
   --axis-z: #3628c6;
   --grid-minor: color-mix(in srgb, var(--text-color) 16%, transparent);
 
+  /* === Color by entity and ramps (§19, DR-031 Phase 1b) ======================
+     Identity, not meaning, and never chrome. --cat-1 … --cat-8 are Petroff's
+     ten-color sequence with its two grays dropped and its order kept, re-lit
+     per theme so a 1px line clears 3:1 on field and paper; by test they stay
+     0.08 (OKLab) apart, and apart from ink and --gray-50, under normal, protan,
+     deutan and tritan simulation. Assigned by index; past eight a color repeats
+     with a second channel. --cat-green is ACI 3's equivalent in the display-only
+     ACI remap (§19), not an index. --ramp-seq-* is cividis (theme-invariant, a
+     fill); --ramp-div-* runs blue → vermillion through the ground's neutral at
+     stop 5. A ramp never carries a threshold alone. */
   --cat-1: #1d69a8;
   --cat-2: #945e00;
   --cat-3: #4c0000;
@@ -125,30 +199,50 @@
   --ramp-div-8: #ac5e38;
   --ramp-div-9: #813c18;
 
+  /* === The modal scrim — the second thing that deliberately does not invert ===
+     A scrim is physical dimming, not a color: it darkens whatever is beneath
+     it on either ground. Derive one from --text-color and it flips with the
+     theme, so dark mode *lightens* the page the modal is meant to push back.
+     Named here because all three U3 consumers hit this independently and each
+     hard-coded its own black (DR-021). */
   --scrim: rgb(0 0 0 / 0.5);
 
-  --layer-notice:  1000;
-  --layer-overlay: 1050;
-  --layer-tooltip: 1060;
-  --layer-dialog:  1100;
-  --layer-page:    1200;
+  /* === Stacking order (DR-024) ===============================================
+     Which surface is drawn on top, and therefore which one takes the clicks.
+     Named here because the library wrote its own numbers (a menu at 50, a
+     dialog at 100) and every product wrote its own above them, so nobody
+     stated the ORDER: Drafter's consent notice at 1000 sat on top of the
+     command palette at 50 and ate the clicks on its lower rows.
 
+     The one ruling in the scale: a surface the drafter SUMMONED outranks one
+     that merely informs them, and a modal outranks both because it is the one
+     waiting for an answer. Values are Drafter's, adopted rather than invented,
+     and the gaps are deliberate — an app can sit a surface of its own between
+     two rungs without renumbering anything. */
+  --layer-notice:  1000;                    /* a banner or consent bar, asking nothing */
+  --layer-overlay: 1050;                    /* a menu, a palette, a popover — summoned */
+  --layer-tooltip: 1060;                    /* clears the overlay it describes */
+  --layer-dialog:  1100;                    /* a modal (native showModal() outranks all) */
+  --layer-page:    1200;                    /* a full-bleed screen */
+
+  /* === Pressed-in-monochrome SELECTED-ROW state (a list row, not a text run) === */
   --active-bg:     color-mix(in srgb, var(--text-color) 10%, transparent);
   --active-border: var(--gray-50);
 
+  /* === shadcn/ui-compatible token surface (all monochrome) === */
   --background: var(--bg-color);
   --foreground: var(--text-color);
   --card: var(--bg-color);
   --card-foreground: var(--text-color);
   --popover: var(--bg-color);
   --popover-foreground: var(--text-color);
-  --primary: var(--text-color);
+  --primary: var(--text-color);            /* ink, never blue */
   --primary-foreground: var(--bg-color);
   --secondary: var(--bg-color);
   --secondary-foreground: var(--text-color);
   --muted: var(--bg-color);
   --muted-foreground: var(--text-light);
-  --accent: color-mix(in srgb, var(--text-color) 7%, transparent);
+  --accent: color-mix(in srgb, var(--text-color) 7%, transparent);  /* 7% ink wash */
   --accent-foreground: var(--text-color);
   --destructive: var(--danger);
   --destructive-foreground: #ffffff;
@@ -156,12 +250,14 @@
   --input: var(--border-color);
   --ring: var(--text-color);
 
+  /* monochrome data-viz ramp */
   --chart-1: var(--black);
   --chart-2: var(--gray-90);
   --chart-3: var(--gray-50);
   --chart-4: var(--gray-20);
   --chart-5: var(--gray-90);
 
+  /* sidebar (same inversion logic) */
   --sidebar: var(--bg-color);
   --sidebar-foreground: var(--text-color);
   --sidebar-primary: var(--text-color);
@@ -172,6 +268,12 @@
   --sidebar-ring: var(--text-color);
 }
 
+/* === True dark inversion: swap the five primitives, everything follows ===
+   Three states, not two (§17): an explicit `theme-dark` / `theme-light`, or
+   `theme-auto` to follow the OS. Adding `theme-auto` to <html> is opt-in on
+   purpose — an app that already persists a choice keeps its behavior, and one
+   that adds the class gets `prefers-color-scheme` for free. An explicit choice
+   always beats the OS, in both directions. */
 @media (prefers-color-scheme: dark) {
   html.theme-auto:not(.theme-light):not([data-theme='light']) {
     --white:   #0d0d0d;
@@ -216,7 +318,7 @@ html.theme-dark, html.dark, [data-theme='dark'], .dark {
   --gray-90: #d4d4d4;
   --black:   #f0f0f0;
   --danger:  #e0554b;
-  --bg-canvas: #1a1a1a;
+  --bg-canvas: #1a1a1a;                      /* dark canvas ground */
   --env-dev: #0b1520;
   --env-staging: #17140a;
   --canvas-selection: #35b5ff;
@@ -244,10 +346,20 @@ html.theme-dark, html.dark, [data-theme='dark'], .dark {
   --ramp-div-9: #f8b191;
 }
 
+/* === Environment ground (§2): one hook, every product ===
+   markEnvironment(resolveEnvironment(...)) writes the attribute at runtime from
+   the hostname (DR-041: never a build constant, since production runs the
+   staging image). Only --bg-color moves: chrome and sheets take the tint, the
+   work's --bg-canvas stays neutral, and every token that reads --bg-color
+   (shadcn --background, --card, --popover...) follows. No attribute, or
+   `production`, is the untouched house ground. */
 html[data-environment='dev']     { --bg-color: var(--env-dev); }
 html[data-environment='staging'],
 html[data-environment='preview'] { --bg-color: var(--env-staging); }
 
+/* ===========================================================================
+   Base element styles
+   =========================================================================== */
 * { border-radius: var(--radius); box-shadow: var(--shadow); }
 
 body {
@@ -270,7 +382,7 @@ a {
   text-decoration: none;
   transition: var(--transition);
 }
-a:hover { opacity: 0.5; }
+a:hover { opacity: 0.5; }            /* recede, never light up */
 
 hr { border: 0; border-top: var(--hairline) solid var(--border-color); }
 
@@ -288,6 +400,7 @@ hr { border: 0; border-top: var(--hairline) solid var(--border-color); }
 
 html { scroll-behavior: smooth; }
 
+/* Dark-mode content images sit against near-black without blasting */
 html.theme-dark img:not([role='icon']),
 html.dark img:not([role='icon']),
 [data-theme='dark'] img:not([role='icon']) { filter: brightness(0.92); }
@@ -295,11 +408,17 @@ html.dark img:not([role='icon']),
   html.theme-auto:not(.theme-light):not([data-theme='light']) img:not([role='icon']) { filter: brightness(0.92); }
 }
 
+/* Visually hidden, still announced. The house says status in words rather than
+   hue (§2), so a word a sighted reader gets from position sometimes has to be
+   said out loud for everyone else. Not `display: none` — that removes it from
+   the accessibility tree too. (§17) */
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
 }
 
+/* The motion law is already quiet — color and opacity only (§4) — but quiet is
+   not none: a reader who asks the OS for less motion gets none of ours. (§17) */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after {
@@ -310,9 +429,15 @@ html.dark img:not([role='icon']),
   }
 }
 
+/* Reading column helper (≤680px) and web page cap (880px) */
 .prose-measure { max-width: var(--measure); margin-inline: auto; }
 .page-measure  { max-width: var(--max-width); margin-inline: auto; padding-inline: var(--container-pad); }
 
+/* ===========================================================================
+   The three motifs — the brand's only ornament
+   =========================================================================== */
+
+/* 1. Trailing arrow on links */
 .arrow-link::after {
   content: ' →';
   color: var(--text-light);
@@ -320,6 +445,7 @@ html.dark img:not([role='icon']),
 .arrow-link { transition: var(--transition); }
 .arrow-link:hover { opacity: 0.5; }
 
+/* Text-as-link button, uppercase + tracked, trailing arrow */
 .btn-arrow {
   display: inline-flex; align-items: center; gap: var(--space-xs);
   background: transparent; border: 0; padding: 0;
@@ -332,6 +458,7 @@ html.dark img:not([role='icon']),
 .btn-arrow:hover { opacity: 0.5; }
 .btn-arrow:disabled { opacity: 0.5; cursor: default; }
 
+/* 2. Asterisk section divider */
 .divider-asterisk {
   text-align: center;
   padding-block: 3.5rem;
@@ -342,6 +469,7 @@ html.dark img:not([role='icon']),
   letter-spacing: 0.5em;
 }
 
+/* 3. Uppercase tracked chrome labels (UI furniture) */
 .label-chrome {
   font-weight: 700;
   font-size: 0.78rem;
@@ -357,12 +485,19 @@ html.dark img:not([role='icon']),
   color: var(--text-light);
 }
 
+/* ===========================================================================
+   Panel & control primitives (1px hairline, darken-on-hover)
+   =========================================================================== */
 .house-panel { border: var(--hairline) solid var(--border-color); background: var(--bg-color); }
 .house-panel-title {
   font-size: 0.68rem; font-weight: 700; text-transform: uppercase;
   letter-spacing: var(--tracking-chrome); color: var(--text-light);
 }
-
+/* MIXED CASE, DELIBERATELY — do not add text-transform here. A control's label
+   is the name of the value beside it, read as a word, not chrome scanned as a
+   boundary; the tier shift against the uppercase .house-panel-title above it is
+   what carries the hierarchy. §5's one exception to the two-tier rule; ruled
+   2026-09-08 after three apps shipped three different readings (DR-021). */
 .house-control-label { font-size: 0.75rem; color: var(--text-light); line-height: 1.3; }
 .house-readout-value { font-weight: 700; font-variant-numeric: tabular-nums; }
 .house-rule { border-top: var(--hairline) solid var(--border-color); }
@@ -371,19 +506,26 @@ html.dark img:not([role='icon']),
   background: transparent;
   transition: var(--transition);
 }
-.house-control:hover { border-color: var(--gray-50); }
+.house-control:hover { border-color: var(--gray-50); }  /* darken, not lighten */
 
+/* Pressed-in-monochrome selected state (no hue) */
 .house-control[aria-selected='true'],
 .house-control.is-active {
   background: var(--active-bg);
   border-color: var(--active-border);
 }
 
+/* Active nav reads as an underline, never a color change */
 [aria-current='page'] { text-decoration: underline; text-underline-offset: 4px; }
 
+/* Titleblock furniture (drafting surfaces) */
 .house-frame       { border: var(--rule-frame) solid var(--border-color); }
 .house-frame-bound { border: var(--rule-object) solid var(--border-color); }
-
+/* A titleblock cell stacks its label OVER its value — the component's whole
+   shape. The two spans carried no `display`, so they rendered side by side on
+   one line and every consumer of TitleblockCell patched it from its own sheet
+   (DR-021). The label is chrome and stays uppercase; only the control label of
+   §5 is mixed case. */
 .house-cell        { display: flex; flex-direction: column; gap: var(--space-xxs); border-top: var(--rule-hair) solid var(--border-color); }
 .house-cell-label  { display: block; font-size: 0.68rem; text-transform: uppercase; letter-spacing: var(--tracking-chrome); color: var(--text-light); }
 .house-cell-value  { display: block; font-weight: 700; font-variant-numeric: tabular-nums; }

@@ -88,9 +88,9 @@ name shown on the page comes from one place, `src/core/method.ts`.
    score, fold and glue (`src/core/totals.ts`); the book's cover repeats
    them.
 
-The steps are in `src/core/`; the page draws them with a view taken from the
-Commonplace kernel's testbed (`src/view/`), in the house style vendored
-verbatim in `vendor/design-system/`. `src/core/sheetParts.test.ts` checks the dynamic program against
+The steps are in `src/core/`; the page draws them with the house's 3D View
+(`vendor/design-system/view3d/`, through `src/view/view.ts`), in the house
+style vendored verbatim in `vendor/design-system/`. `src/core/sheetParts.test.ts` checks the dynamic program against
 brute force, that unfolding keeps lengths, that a box gives six exact
 rectangles, that a tube lies flat with no gap, and that both sides of every
 seam have the same length.

@@ -1,29 +1,22 @@
-# Commonplace design system: tokens and typeface
+# Commonplace design system
 
-The house style the published pages use: the API reference (through
-`docs/reference-theme/house.css`) and the testbed
-(`examples/kernel/testbed/`).
+The house style this page uses, copied unedited from the Commonplace design
+system release named in `VERSION`, in the release's own layout:
 
-Every file is copied with its comments removed.
-
-- `tokens/commonplace.css`: the design tokens and base styles. Colors,
-  type, spacing and the light and
-  dark themes are all here; a page names these variables and declares no
-  color, font or radius of its own.
-- `web/house.css`: the component classes (buttons, selects, segmented
-  controls, the top nav, the footer bar, floating islands) the testbed's
-  chrome is built from, as plain classes on native elements.
-- `navigation/`: the camera navigation law as data: which mouse button
-  orbits, pans or zooms (`navigationPresets.ts`), what a wheel event came
-  from (`wheelSource.ts`), and when a right press is a click or a drag
-  (`rightPressArbiter.ts`). The testbed's view reads them; how the camera
-  moves is the view's own.
-- `render/`: the display styles as data (`displayStyles.ts`: the Technical
-  style's pens, paper light and tokens) and the scale bar's lengths and
-  lettering (`scaleBar.ts`).
+- `tokens/commonplace.css`: the design tokens and base styles (colors, type,
+  spacing, the light and dark themes).
+- `web/src/house.css`: the component classes (buttons, segmented controls,
+  the top nav, the status bar, floating islands) the chrome is built from.
+  `web/src/embed.ts` tells 3D View whether the page is in a frame.
+- `view3d/`: 3D View, the house's model view: the orbit camera, the house
+  navigation and touch, the Technical display style, the grid, the lettered
+  world axes, the ground scale bar and the orientation gizmo. `src/view/view.ts`
+  hands it what the kernel worker drew.
+- `navigation/` and `render/`: the navigation law and the display styles as
+  data, which 3D View reads.
 - `fonts/`: Commonplace Gothic, a modified version of Routed Gothic, under
   the SIL Open Font License 1.1 (`fonts/OFL.txt`).
-- `VERSION`: the design system release these files come from.
+- `VERSION`: the release these files come from.
 
-The files are copied, not edited here: a change to the house style comes as
-a new copy of a later release.
+Do not edit these files here: a change to the house style comes as a new copy
+of a later release.
