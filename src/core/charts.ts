@@ -120,7 +120,8 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
         const id = (v: number): number => { let i = at.get(v); if (i === undefined) { i = points.length; at.set(v, i); points.push(vtx(m, v)); } return i; };
         return { points, triangles: ts.map((t): [number, number, number] => [id(m.tri[3 * t]), id(m.tri[3 * t + 1]), id(m.tri[3 * t + 2])]) };
     };
-    const patchOf = (ts: number[], limit = maxSample): Patch => {
+    /** `kernel`: with the sampled triangles as a mesh patch, for the kernel's fitter. */
+    const patchOf = (ts: number[], limit = maxSample, kernel = KERNEL_FIT.on): Patch => {
         const seen = new Set<number>();
         for (const t of ts) for (let k = 0; k < 3; k++) seen.add(m.tri[3 * t + k]);
         let vs = [...seen];
@@ -135,12 +136,19 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
                 return [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3];
             }),
             areas: sample.map((t) => top.area[t]),
-            ...(KERNEL_FIT.on ? { mesh: meshOf(sample) } : {}),
+            ...(kernel ? { mesh: meshOf(sample) } : {}),
         };
     };
-    /** Fit on a sample, but measure the gap at every vertex, so large charts are held to it too. */
+    /**
+     * Fit on a sample, but measure the gap at every vertex, so large charts are held to it too.
+     * A quick fit (`refine` false) only ranks a candidate merge, so it takes the
+     * closed-form fit, not the kernel's refined one: tens of thousands of
+     * candidates by Levenberg–Marquardt took 5x the time (teapot 3.4 s to 18 s).
+     * Every chart that is kept is fitted by the kernel. Once the kernel's
+     * fitSurface has `objective: 'estimate'` (kernel issue 435), candidates take that.
+     */
     const fitChart = (ts: number[], refine = true): Fit => {
-        const pt = patchOf(ts);
+        const pt = patchOf(ts, maxSample, KERNEL_FIT.on && refine);
         const f = fitDevelopable(pt, opts.gap, refine);
         if (f.gap > opts.gap) return f;
         // A chart that folds back on itself is no chart, whatever its gap.
