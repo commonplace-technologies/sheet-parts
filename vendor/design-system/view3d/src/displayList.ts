@@ -51,6 +51,15 @@ export interface DisplayFaces {
      * theme change. Absent: every face is paper. Needs `entity`.
      */
     readonly colors?: readonly string[];
+    /**
+     * A color of the app's own per face, indexing like `faceIds` (by
+     * `entity`): 3 numbers each, linear RGB in 0..1, for a document whose
+     * faces carry their own material colors. A face with a token in `colors`
+     * takes the token; a face whose red is negative (or past the array's end)
+     * is paper. Not re-read on a theme change: the document owns it. Needs
+     * `entity`.
+     */
+    readonly rgb?: Float32Array;
 }
 
 /** One body: something the app selects and highlights as a unit. */
@@ -79,6 +88,11 @@ export interface DisplayHit {
     readonly point: readonly [number, number, number];
     /** Along the ray from its origin. */
     readonly distance: number;
+    /**
+     * A face hit's unit normal, the triangle's own as wound (counterclockwise
+     * seen from its front), world axes. Absent on an edge hit.
+     */
+    readonly normal?: readonly [number, number, number];
 }
 
 export interface Bounds {

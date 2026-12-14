@@ -291,6 +291,11 @@ export class View3D {
         }
         this.renderer.setPixelRatio(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
         this.canvas = this.renderer.domElement;
+        // The drawing buffer is sized in device pixels (`setSize(…, false)`): the canvas fills its host in
+        // CSS pixels here, or a high-density screen would draw it twice the host's size.
+        this.canvas.style.display = 'block';
+        this.canvas.style.width = '100%';
+        this.canvas.style.height = '100%';
         // Two fingers are always the camera, so the browser never pinch-zooms the page over the view. One
         // finger is the page's (a vertical scroll) unless it orbits here.
         this.canvas.style.touchAction = this.oneFinger() === 'orbit' ? 'none' : 'pan-y';
@@ -387,7 +392,7 @@ export class View3D {
         this.selectInk.color = css(T.selection);
         this.selectFill.color = css(T.selection);
         // Face colors are baked into the faces: re-read them.
-        if (this.list.some((b) => b.faces?.colors)) this.rebuild();
+        if (this.list.some((b) => b.faces?.colors || b.faces?.rgb)) this.rebuild();
         else this.rebuildGround();
         this.requestDraw();
     }
@@ -556,16 +561,28 @@ export class View3D {
         return new LineSegments2(geometry, material);
     }
 
-    /** Each triangle's color, from its face's token (`entity` indexes `colors`); paper where a face has none. */
-    private faceColors(colors: readonly string[], entity: Uint32Array): Color[] {
+    /**
+     * Each triangle's color, from its face's token (`entity` indexes `colors`),
+     * else its face's own `rgb`; paper where a face has neither.
+     */
+    private faceColors(colors: readonly string[] | undefined, rgb: Float32Array | undefined, entity: Uint32Array): Color[] {
         const read = new Map<string, Color>();
+        const own = new Map<number, Color>();
         const paper = this.front.color;
         return Array.from(entity, (f) => {
-            const name = colors[f];
-            if (!name) return paper;
-            let c = read.get(name);
-            if (!c) { c = token(this.probe, name).color; read.set(name, c); }
-            return c;
+            const name = colors?.[f];
+            if (name) {
+                let c = read.get(name);
+                if (!c) { c = token(this.probe, name).color; read.set(name, c); }
+                return c;
+            }
+            if (rgb && f * 3 + 2 < rgb.length && rgb[f * 3] >= 0) {
+                let c = own.get(f);
+                // Linear already: three's working space, so no conversion.
+                if (!c) { c = new Color(rgb[f * 3], rgb[f * 3 + 1], rgb[f * 3 + 2]); own.set(f, c); }
+                return c;
+            }
+            return paper;
         });
     }
 
@@ -584,7 +601,8 @@ export class View3D {
                     geometry = geometry.toNonIndexed();
                     geometry.computeVertexNormals();
                 }
-                const colors = body.faces.colors && body.faces.entity ? this.faceColors(body.faces.colors, body.faces.entity) : null;
+                const { colors: tokens, rgb: own, entity } = body.faces;
+                const colors = (tokens || own) && entity ? this.faceColors(tokens, own, entity) : null;
                 if (colors) {
                     // A vertex shared by faces of two colors needs a copy for each: one per triangle corner.
                     if (geometry.index) geometry = geometry.toNonIndexed();
