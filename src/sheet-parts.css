@@ -3,7 +3,7 @@
    testbed. Monochrome chrome; color only on the work (the axes, the bend
    lines on the sheets, each part's face). The view's own classes come from the testbed. */
 @import "../vendor/design-system/tokens/commonplace.css";
-@import "../vendor/design-system/web/house.css";
+@import "../vendor/design-system/web/src/house.css";
 
 :root {
     --pg-face-back: var(--border-color);
@@ -86,25 +86,14 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .float-row { gap: var(--frame-float); flex-wrap: wrap; max-width: calc(100% - 2 * var(--frame-float)); }
 .float-row > .house-editor-float { display: flex; align-items: stretch; }
 .float-start { left: var(--frame-float); }
+/* At the bottom: the top left is 3D View's gizmo. */
+.float-bottom { top: auto; bottom: var(--frame-float); }
 .float-end { right: var(--frame-float); }
 .float-row .house-segmented { border: 0; }
-.view-tools { gap: var(--space-xxs); padding: 0 var(--space-xxs); }
-.view-tools .house-status-toggle { color: var(--text-color); }
-
-.axis-letter, .axis-origin { position: absolute; left: 0; top: 0; pointer-events: none; }
-.axis-letter { font-size: 13px; font-weight: 700; line-height: 1; padding: 1px 2px; background: var(--bg-canvas); }
-.axis-letter[data-axis="x"] { color: var(--axis-x); }
-.axis-letter[data-axis="y"] { color: var(--axis-y); }
-.axis-letter[data-axis="z"] { color: var(--axis-z); }
-.axis-origin { width: 7px; height: 7px; border-radius: 50%; background: var(--black); }
-.scale-bar { position: absolute; left: var(--space-lg); bottom: var(--space-md); overflow: visible; pointer-events: none; }
-.scale-bar .ink { fill: var(--black); }
-.scale-bar .paper { fill: var(--white); }
-.scale-bar .frame { fill: none; stroke: var(--black); stroke-width: 1; }
-.scale-bar text { fill: var(--text-color); font-family: var(--font-sans); font-size: 10px; font-weight: 500; font-variant-numeric: tabular-nums; }
 
 /* Sheets: paper on the field, one under another. */
-.flat { overflow: auto; padding: calc(var(--frame-float) * 2 + 28px) var(--space-lg) var(--space-lg); display: flex; flex-direction: column; gap: var(--space-lg); }
+/* Room at the bottom for the Show control, which floats there. */
+.flat { overflow: auto; padding: var(--space-lg) var(--space-lg) calc(var(--frame-float) * 2 + 28px); display: flex; flex-direction: column; gap: var(--space-lg); }
 .flat figure { margin: 0; }
 .flat svg { display: block; width: 100%; height: auto; max-height: 70vh; }
 .flat figcaption { color: var(--text-color); font-size: 0.75rem; text-align: center; margin-top: var(--space-sm); }

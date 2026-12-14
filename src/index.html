@@ -23,22 +23,16 @@
   <section class="pane work">
     <div class="stage" id="drop">
       <div id="view" class="view" tabindex="0" role="img" aria-label="Model" aria-describedby="view-help">
-        <span class="visually-hidden" id="view-help">Drag with the left or middle button to orbit, Shift and middle or the right button to pan, and use the wheel to zoom. Drop an OBJ or STL file here to open it.</span>
+        <span class="visually-hidden" id="view-help">Drag with the left or middle button to orbit, Shift and middle or the right button to pan, and use the wheel to zoom; the gizmo at the top left turns to a side. Drop an OBJ or STL file here to open it.</span>
       </div>
       <div id="flat" class="flat" role="region" aria-label="Sheets" tabindex="0" hidden></div>
-      <div class="float float-start float-row">
+      <div class="float float-start float-bottom float-row">
         <div class="house-editor-float">
           <div class="house-segmented house-segmented--compact" role="radiogroup" aria-label="Show">
             <button type="button" class="house-segmented-item" data-show="model" role="radio" aria-checked="false" title="The model split into regions (M)">Model</button>
             <button type="button" class="house-segmented-item" data-show="parts" role="radio" aria-checked="true" title="The parts as they will build (P)">Parts</button>
             <button type="button" class="house-segmented-item" data-show="sheets" role="radio" aria-checked="false" title="The parts flat on the sheets (L)">Sheets</button>
           </div>
-        </div>
-        <div class="house-editor-float view-tools" role="toolbar" aria-label="View">
-          <button type="button" class="house-status-toggle" data-view="fit" title="Fit (F)">Fit</button>
-          <button type="button" class="house-status-toggle" data-view="top" title="Top (1)">Top</button>
-          <button type="button" class="house-status-toggle" data-view="front" title="Front (2)">Front</button>
-          <button type="button" class="house-status-toggle" data-view="iso" title="Iso (3)">Iso</button>
         </div>
       </div>
       <aside class="float float-end house-editor-float side" id="settings" aria-label="Settings">

@@ -2,11 +2,11 @@
  * Sheet Parts: open a triangle mesh, split it into regions, span each
  * region with a developable part, lay the parts flat with glue flaps,
  * pack them onto sheets, and write DXF or SVG for a cutter. The view
- * (`view/view.ts`, taken from the kernel testbed) draws the model in the
+ * (`view/view.ts`, the house's 3D View) draws the model in the
  * house Technical style. Every setting recomputes at once.
  */
 import './sheet-parts.css';
-import { View, type ViewName } from './view/view';
+import { View } from './view/view';
 import { modelDrawing, partColor, partsDrawing } from './draw';
 import type { KernelPartInfo } from './core/kernelParts';
 import { sheetSvg, toDxf } from './core/export';
@@ -24,7 +24,7 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 const status = $('status');
 const viewHost = $<HTMLDivElement>('view');
 const flatPane = $<HTMLDivElement>('flat');
-const view = new View(viewHost, () => {}, 0.001);
+const view = new View(viewHost, 0.001);
 
 // The method's name comes from one place (`core/method.ts`).
 $<HTMLSelectElement>('method').querySelector('option[value="lamina"]')!.textContent = TRIANGULATED_LABEL;
@@ -296,7 +296,6 @@ function render(): void {
     const flat = show === 'sheets';
     flatPane.hidden = !flat;
     viewHost.hidden = flat;
-    document.querySelector<HTMLDivElement>('.view-tools')!.hidden = flat;
     if (!r) return;
     if (flat) {
         flatPane.replaceChildren(...Array.from({ length: r.sheets.count }, (_, s) => {
@@ -315,9 +314,6 @@ function render(): void {
 }
 
 document.querySelectorAll<HTMLButtonElement>('[data-show]').forEach((b) => b.addEventListener('click', () => { show = b.dataset.show as Show; render(); }));
-document.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((b) => b.addEventListener('click', () => {
-    if (b.dataset.view === 'fit') view.fit(); else view.setView(b.dataset.view as ViewName);
-}));
 const projection = $<HTMLButtonElement>('projection');
 projection.addEventListener('click', () => {
     const on = projection.getAttribute('aria-pressed') !== 'true';
