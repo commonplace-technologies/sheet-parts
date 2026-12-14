@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cutPath, glueRuns, seamLabels } from './joins';
-import { toDxf } from './export';
+import { sheetsDrawing } from './dxfKernel';
 import { DEFAULTS, run } from './pipeline';
 import { box, tube } from './samples';
 import { selfCrossings } from './unfold';
@@ -59,8 +59,9 @@ describe('seam labels', () => {
             }
             expect(count.size).toBeGreaterThan(0);
             for (const [, c] of count) expect(c).toBe(2);
-            const dxf = toDxf(r.drawn, r.sheets, 50).split('\r\n');
-            const texts = dxf.filter((x, i) => x === 'TEXT' && dxf[i - 1].trim() === '0').length;
+            const d = sheetsDrawing(r.drawn, r.sheets, 50);
+            const texts = d.entities.filter((e) => e.kind === 'text').length;
+            expect(d.entities.filter((e) => e.layer === 'seam').length).toBe([...count.values()].reduce((a, b) => a + b, 0));
             if (name.startsWith('box')) expect(count.size).toBe(name === 'box' ? 12 : 7); // 12 edges; a one-piece net cuts 7 of them
             expect(texts).toBe(r.drawn.length + [...count.values()].reduce((a, b) => a + b, 0));
         });

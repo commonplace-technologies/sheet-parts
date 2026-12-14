@@ -35,9 +35,9 @@ describe.each(CASES)('$name', (c) => {
     const asked = b?.hit?.asked ?? b?.best?.asked ?? 0;
     const runs = [
         { method: 'lamina' as const, params: { ...DEFAULTS, method: 'lamina' as const, targetParts: asked } },
-        { method: 'fitted' as const, params: { ...DEFAULTS, method: 'fitted' as const, fitGap: GAP, fitKernel: process.env.KERNEL_FIT === '1' } },
+        { method: 'fitted' as const, params: { ...DEFAULTS, method: 'fitted' as const, fitGap: GAP, fitKernel: process.env.KERNEL_FIT !== '0' } },
     ];
-    // `CORPUS_METHODS=fitted` reruns one method only; `KERNEL_FIT=1` fits with the kernel's fitter (kernel-stl `fitSurface`).
+    // `CORPUS_METHODS=fitted` reruns one method only; `KERNEL_FIT=0` fits with Sheet Parts' own fitter instead of the kernel's.
     const only = process.env.CORPUS_METHODS?.split(',');
     it.each(runs.filter((x) => !only || only.includes(x.method)))('$method', ({ method, params }) => {
         if (method === 'lamina' || !existsSync(path.join(outDir, `${c.name}.mesh.bin`))) {
