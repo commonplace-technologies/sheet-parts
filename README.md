@@ -57,7 +57,15 @@ name shown on the page comes from one place, `src/core/method.ts`.
    alternating by seam. Parts are turned to their smallest bounding box with
    rotating calipers over the convex hull (Andrew's monotone chain), then
    packed onto sheets in shelves.
-7. **Sheet files, written by the kernel.** Each sheet is a Commonplace
+7. **Fitted parts, cut from the kernel's flat.** With the fitted method each
+   part is built as exact Commonplace kernel faces as the pipeline runs
+   (`src/core/kernelBridge.ts`, `src/core/kernelParts.ts`): a trimmed-rail
+   face on its cylinder or cone, a planar face on its plane; a folded net
+   piece by piece, a part past a third of a turn as strips, a cone cap with
+   its slit run to the apex. The kernel's `unfold` lays each face flat, and
+   every corner of the part's outline and holes is cut where the kernel puts
+   it, each face moved rigidly onto where Sheet Parts laid the part.
+8. **Sheet files, written by the kernel.** Each sheet is a Commonplace
    kernel page (`src/core/sheetPages.ts`): *Export DXF* is written by
    kernel-dxf (`paperPageDxf`, `writeDxf`; AutoCAD 2000, millimeters),
    *Export SVG* by `paperPageSVG`, *Sheets (PDF)* by `paperPagesPDF`.
@@ -68,7 +76,7 @@ name shown on the page comes from one place, `src/core/method.ts`.
    of another part shares one number; inside a folded net a number never
    wraps a corner.
 
-8. **Assembly book.** *Assembly book (PDF)* writes the pages a builder
+9. **Assembly book.** *Assembly book (PDF)* writes the pages a builder
    follows (`src/core/book.ts`): a cover with the totals and the model
    drawn with its part numbers, six views, one step per part in gluing
    order (built so far in gray, the new part in its color, and the seam
@@ -82,7 +90,7 @@ name shown on the page comes from one place, `src/core/method.ts`.
    (`paperPagesPDF`)
    writes the pages, in a worker so the page stays live.
 
-9. **Material and totals.** *Material* picks what the parts are cut from
+10. **Material and totals.** *Material* picks what the parts are cut from
    (`src/core/materials.ts`, the Commonplace kernel's `MaterialSpec`, each
    checked by its `readMaterialLibrary`): it sets the sheet, keeps parts two kerfs apart, and
    flags any fitted part that bends tighter than the material takes (the

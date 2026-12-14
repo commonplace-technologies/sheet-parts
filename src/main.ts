@@ -237,7 +237,8 @@ function showKernel(kernel: (KernelPartInfo | undefined)[] | undefined, ms: numb
     kernel.forEach((k, i) => { if (r.parts[i]) r.parts[i].kernel = k; });
     const tried = kernel.filter(Boolean) as KernelPartInfo[];
     const exact = tried.filter((k) => k.exact).length;
-    kernelLine = `${exact} of ${tried.length} parts built as exact kernel faces and laid flat by the kernel, ${(ms / 1000).toFixed(1)} s`;
+    const cut = tried.filter((k) => k.cut).length;
+    kernelLine = `${exact} of ${tried.length} parts built as exact kernel faces; ${cut} cut from the kernel's flat, ${(ms / 1000).toFixed(1)} s`;
     renderKernelLine();
     renderTable(r);
     if (show === 'parts') render();

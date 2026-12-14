@@ -30,6 +30,8 @@ export interface FittedPart {
     flat: V2[];
     /** Inner outlines (holes), flat. */
     holes: V2[][];
+    /** The holes' corners, mesh vertices (as `holes`). */
+    holeVerts: number[][];
     surface: Developable;
     gap: number;
     /** The piece's triangles projected onto its surface, for drawing. */
@@ -296,7 +298,7 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
             const flip = piece.tris[0] >= halfTris, n = points.length;
             slitFlap = points.map((q, i) => (canon![q.v] < canon![points[(i + 1) % n].v]) !== flip);
         }
-        parts.push({ slitFlap, members, region: r, outline, glue, bendRadius, flat: outer.flat, holes: thinned.slice(1).map((l) => l.flat), surface, gap, shape, folds: folds.map((f) => ({ a: fix(f.a), b: fix(f.b), angle: f.angle })), pieces: count, member: piece.tris.map((t) => member[t]) });
+        parts.push({ slitFlap, members, region: r, outline, glue, bendRadius, flat: outer.flat, holes: thinned.slice(1).map((l) => l.flat), holeVerts: thinned.slice(1).map((l) => l.verts), surface, gap, shape, folds: folds.map((f) => ({ a: fix(f.a), b: fix(f.b), angle: f.angle })), pieces: count, member: piece.tris.map((t) => member[t]) });
     });
     // Mirrored: a seam's twin puts its flap on the twin of the part that has it, so twins cut alike. A seam
     // between a part and its own twin lies on the plane: neither side has a flap (a strip glues it, `pipeline.ts`).
