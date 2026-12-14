@@ -45,9 +45,12 @@ export function pickFace(list: DisplayList, ray: Ray): DisplayHit | null {
             const d = (e2x * qx + e2y * qy + e2z * qz) * inv;
             if (d <= 0 || (best && d >= best.distance)) continue;
             const entity = f.entity?.[t / 3];
+            const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x;
+            const nl = Math.hypot(nx, ny, nz) || 1;
             best = {
                 body: body.id, kind: 'face', id: entity === undefined ? undefined : f.faceIds?.[entity],
                 point: [ox + dx * d, oy + dy * d, oz + dz * d], distance: d,
+                normal: [nx / nl, ny / nl, nz / nl],
             };
         }
     }

@@ -320,6 +320,22 @@ is paper. `edgeLift` is for a body drawn a small gap off another, whose own
 outline would otherwise hide behind its neighbor's face at a seam; the
 largest in a list applies.
 
+### A document's own colors, and the face's normal
+
+A model whose faces carry their own material colors (Modeler's) gives them
+as `rgb`: three numbers per face, linear RGB in 0..1, indexed by `entity`
+like `faceIds`. They are the document's, so a theme change leaves them be;
+a face with a token in `colors` takes the token, and a face whose red is
+negative is paper.
+
+```ts
+faces: { positions, indices, entity, faceIds, rgb },  // rgb: Float32Array, 3 per face
+```
+
+A face hit carries `normal`, the triangle's unit normal as wound
+(counterclockwise from the front), in world axes, for an app that lays a
+markup or a work plane on the face it hit.
+
 ### A view without three.js
 
 A Canvas2D demo uses the same camera, gestures and pick, and draws for
@@ -395,7 +411,7 @@ three's `Raycaster`, soft and hidden edges, and the crease dashes.
 Plan going parallel, wheel zoom, drag versus click, the embedded wheel rule,
 the theme class, and dispose. `view3dTouch.test.ts` holds each touch model
 to its row of the table, the flat view, the new reading when a finger lands,
-and the stage's one finger, two fingers and pen. `view3dHost.test.ts` covers app content, `setBounds`, the spin and `onGrab`. `view3dParts.test.ts` covers face colors, hidden edges, `edgeLift`, `setInset` and a scale bar in millimeters. `view3dFrame.test.ts`
+and the stage's one finger, two fingers and pen. `view3dHost.test.ts` covers app content, `setBounds`, the spin and `onGrab`. `view3dParts.test.ts` covers face colors, hidden edges, `edgeLift`, `setInset` and a scale bar in millimeters. `view3dModel.test.ts` covers a document's own RGB, which wins between it and a token, and a face hit's normal. `view3dFrame.test.ts`
 covers the letters' turn, the scale bar's place and when it hides, the
 gizmo's layout, clicks, turns and center, and its wiring. `displayList.test.ts` covers bounds and
 `checkBody`.
