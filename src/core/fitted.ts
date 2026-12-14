@@ -196,9 +196,10 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
             }
             return { flat: keep.map((i) => flat[i]), verts: keep.map((i) => loop.verts[i]), seam: keep.map((i) => loop.seam[i]) };
         };
-        // Thinning may cut across a narrow neck: thin less where the outline would cross itself.
+        // Thinning may cut across a narrow neck, or flatten a thin part to a line: thin less where the
+        // outline would cross itself or keep fewer than three corners.
         const thinned = loops.map((loop) => {
-            for (const d of [opts.detail, opts.detail / 4]) { const t = thinLoop(loop, d); if (selfCrossings(t.flat) === 0) return t; }
+            for (const d of [opts.detail, opts.detail / 4]) { const t = thinLoop(loop, d); if (t.flat.length >= 3 && selfCrossings(t.flat) === 0) return t; }
             return thinLoop(loop, 0);
         });
         const outer = thinned[0];

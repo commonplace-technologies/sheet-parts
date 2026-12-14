@@ -32,7 +32,7 @@ describe.each(CASES)('$name', (c) => {
             parts++;
             if (x.reason) { const key = x.reason.slice(0, 100); reasons[key] = (reasons[key] ?? 0) + 1; return; }
             built++; if (x.exact) exact++;
-            if (!q.members && q.flat) worst = Math.max(worst, Math.abs(x.area / loopArea(q.flat) - 1));
+            if (!q.members && q.flat) worst = Math.max(worst, Math.abs(x.area / (loopArea(q.flat) - (q.holes ?? []).reduce((t, h) => t + loopArea(h), 0)) - 1));
         });
         allParts += parts; allBuilt += built;
         lines.push(`| ${c.name} | ${parts} | ${built} | ${exact} | ${(100 * worst).toFixed(2)}% | ${ms} | ${Object.entries(reasons).map(([r2, n]) => `${n}× ${r2}`).join('; ')} |`);
