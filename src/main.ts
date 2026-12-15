@@ -185,6 +185,45 @@ function setLogOpen(open: boolean): void {
     if (open) { const sc = $('log-scroll'); sc.scrollTop = sc.scrollHeight; }
 }
 $('log-open').addEventListener('click', () => setLogOpen(logDrawer.hidden));
+// The log's height: dragged by its top edge (or arrow keys on it), kept for the next visit; double-click resets it.
+const LOG_HEIGHT_KEY = 'sheet-parts.log-height';
+function setLogHeight(px: number | null): void {
+    const handle = $('log-resize');
+    if (px === null) { logDrawer.style.flexBasis = ''; localStorage.removeItem(LOG_HEIGHT_KEY); handle.removeAttribute('aria-valuenow'); return; }
+    // At least the heading and a few lines; at most what leaves the view its least height (260 px).
+    const room = logDrawer.offsetHeight + $('drop').offsetHeight;
+    const h = Math.round(Math.max(80, Math.min(px, room - 260)));
+    logDrawer.style.flexBasis = `${h}px`;
+    handle.setAttribute('aria-valuenow', String(h));
+    try { localStorage.setItem(LOG_HEIGHT_KEY, String(h)); } catch { /* private mode: not kept */ }
+}
+{
+    const saved = Number(localStorage.getItem(LOG_HEIGHT_KEY));
+    if (saved > 0) logDrawer.style.flexBasis = `${saved}px`;
+    const handle = $('log-resize');
+    handle.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        handle.setPointerCapture(e.pointerId);
+        handle.dataset.dragging = 'true';
+        const y0 = e.clientY, h0 = logDrawer.offsetHeight;
+        const move = (m: PointerEvent): void => setLogHeight(h0 + (y0 - m.clientY));
+        const up = (): void => {
+            delete handle.dataset.dragging;
+            handle.removeEventListener('pointermove', move);
+            handle.removeEventListener('pointerup', up);
+            handle.removeEventListener('pointercancel', up);
+        };
+        handle.addEventListener('pointermove', move);
+        handle.addEventListener('pointerup', up);
+        handle.addEventListener('pointercancel', up);
+    });
+    handle.addEventListener('dblclick', () => setLogHeight(null));
+    handle.addEventListener('keydown', (e) => {
+        const step = e.shiftKey ? 80 : 20;
+        if (e.key === 'ArrowUp') { e.preventDefault(); setLogHeight(logDrawer.offsetHeight + step); }
+        else if (e.key === 'ArrowDown') { e.preventDefault(); setLogHeight(logDrawer.offsetHeight - step); }
+    });
+}
 $('log-close').addEventListener('click', () => setLogOpen(false));
 $('log-clear').addEventListener('click', () => runLog.clear());
 let unfolded = false;
