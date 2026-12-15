@@ -17,14 +17,22 @@ const post = (m: unknown, transfer: Transferable[] = []): void => (self as unkno
 self.onmessage = async (e: MessageEvent<{ id: number; mesh: TriMesh; params: Params }>) => {
     const { id, mesh, params } = e.data;
     // Kernel calls and plain stage steps go out at most every 50 ms; a new stage, a tint or a built part at once.
+    // Times go out on the worker's clock, from the start of the run.
+    const t0 = performance.now();
     let log: KernelCall[] = [], last = 0, lastStage = '';
     const flush = (progress?: Progress): void => {
         if (!progress && !log.length) return;
-        post({ id, progress, log });
+        post({ id, progress: progress && { ...progress, at: progress.at ?? performance.now() - t0 }, log: log.map((c) => ({ ...c, at: (c.at ?? t0) - t0 })) });
         log = []; last = performance.now();
     };
+    // A stage's last step goes out before the next stage, so its final count is not lost to the throttle.
+    let held: Progress | undefined;
     const onProgress = (p: Progress): void => {
-        if (p.stage !== lastStage || p.tint || p.part || performance.now() - last > 50) flush(p);
+        const at = performance.now() - t0;
+        if (p.stage !== lastStage && held) flush(held);
+        held = undefined;
+        if (p.stage !== lastStage || p.tint || p.part || performance.now() - last > 50) flush({ ...p, at });
+        else held = { ...p, at };
         lastStage = p.stage;
     };
     let result, kernelMs = 0;

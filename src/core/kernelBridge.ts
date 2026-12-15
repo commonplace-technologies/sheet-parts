@@ -43,7 +43,7 @@ export { kernelLog };
 export function kernelReady(): Promise<void> {
     if (!ready) {
         const t0 = performance.now();
-        ready = loadKernel().then(() => { kernelLog.sink?.({ call: 'loadKernel', ms: performance.now() - t0, ok: true, result: 'loaded' }); });
+        ready = loadKernel().then(() => { kernelLog.sink?.({ call: 'loadKernel', ms: performance.now() - t0, at: t0, ok: true, result: 'loaded' }); });
     }
     return ready;
 }
