@@ -20,25 +20,31 @@
  */
 import {
     AmbientLight, BackSide, BufferAttribute, BufferGeometry, Color, DirectionalLight, DoubleSide, Float32BufferAttribute, FrontSide,
-    GreaterDepth, Group, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, MeshLambertMaterial, NoToneMapping, OrthographicCamera,
-    PerspectiveCamera, Scene, WebGLRenderer, type Camera, type Object3D,
+    GreaterDepth, Group, Mesh, MeshBasicMaterial, MeshLambertMaterial, NoToneMapping, OrthographicCamera, PCFShadowMap, PlaneGeometry,
+    Matrix4, PerspectiveCamera, Quaternion, Raycaster, SRGBColorSpace, Scene, SphereGeometry, Vector3, WebGLRenderer, type Camera, type Object3D,
 } from 'three';
 import { LineMaterial, LineSegments2, LineSegmentsGeometry } from 'three-stdlib';
-import { PAPER_FACE_FLOOR, PAPER_FACE_KEY, TECHNICAL, penMmToCssPx } from '../../render/src/displayStyles';
+import { HAIRLINE_CSS_PX, PAPER_FACE_FLOOR, PAPER_FACE_KEY, TECHNICAL, objectStrokeCssPx, penMmToCssPx, type DisplayStyle } from '../../render/src/displayStyles';
 import { RightPressArbiter, isSecondaryPress } from '../../navigation/src/rightPressArbiter';
-import { getNavigationPreset, getWheelDirection, rightClickDuringGesture, type CameraAction } from '../../navigation/src/navigationPresets';
-import { classifyWheel, createWheelStream } from '../../navigation/src/wheelSource';
-import { EDGE_KINDS, boundingSphere, boundsOf, type DisplayHit, type DisplayList } from './displayList';
-import { CLICK_SLOP_PX, applyDrag, applyWheel, dragAction, retarget, type GestureOptions } from './gestures';
+import { getNavigationPreset, getPointingDevice, getWheelDirection, rightClickDuringGesture, type CameraAction } from '../../navigation/src/navigationPresets';
+import { STREAM_GAP_MS, classifyWheel, createWheelStream, resolveWheelAction } from '../../navigation/src/wheelSource';
+import { EDGE_KINDS, boundingSphere, boundsOf, type DisplayEdges, type DisplayHit, type DisplayList } from './displayList';
+import { CLICK_SLOP_PX, applyDrag, applyWheel, dragAction, retarget, type GestureOptions, type WheelScene } from './gestures';
 import {
-    basis, clipPlanes, distance, fitSphere, initialCamera, orbitBy, panBy, parallelHalfExtents, toNdc, viewPreset, withProjection, worldPerPixel,
-    type OrbitCamera, type Projection, type Vec3, type ViewPresetName, type Viewport,
+    EMPTY_DISTANCE_M, VIEW_PRESETS, add, basis, clipPlanes, distance, dot, fitInClearRegion, initialCamera, orbitBy, parallelHalfExtents, sub, toNdc, withProjection, worldPerPixel,
+    type OrbitCamera, type ViewInsets, type Projection, type Ray, type Vec3, type ViewPresetName, type Viewport,
 } from './orbitCamera';
-import { pickAt } from './pick';
+import { pickAt, pickFace } from './pick';
+import { orbitAbout, reseatTarget, resolveOrbitPivot } from './pivotOrbit';
 import { TouchCamera, getTouchCameraModel, type Finger, type TouchCameraModel } from './touch';
 import { isEmbedded } from '../../web/src/embed';
 import { OrientationGizmo, type GizmoCorner } from './gizmo';
 import { WorldFrame } from './worldFrame';
+import { dashSegment, edgeStrokes, styledStrokes } from './styledEdges';
+import { PerVertexWidthLineGeometry, PerVertexWidthLineMaterial } from '../../render/src/perVertexWidthLine';
+
+export { dashSegment, edgeStrokes } from './styledEdges';
+import { createGroundGridMaterial, groundGridRaycast, setGroundGridUnits, updateGroundGridView, type GroundUnits } from './groundGrid';
 
 /** The part of a WebGLRenderer the stage uses; a test passes a fake. */
 export interface StageRenderer {
@@ -62,6 +68,12 @@ export interface StageOptions extends GestureOptions {
      * The spin stops at the same moment.
      */
     onGrab?(): void;
+    /**
+     * World center (house Z-up axes) of the app's selection, or null. An
+     * orbit turns about it while there is one, as Modeler's does; Alt at the
+     * press orbits about the point under the cursor instead.
+     */
+    selectionCenter?(): Vec3 | null;
     /** Called when the view's size changes, in CSS px (for the resolution of the app's own fat lines). */
     onResize?(width: number, height: number): void;
     /**
@@ -72,6 +84,28 @@ export interface StageOptions extends GestureOptions {
     spin?: number;
     /** Draw the grid, the lettered world axes, the origin and the ground scale bar (default true). */
     ground?: boolean;
+    /**
+     * Draw into the app's own scene instead of one the stage makes: its
+     * background, fog, environment and `onBeforeRender` stay the app's, and
+     * the stage adds its own objects as one group, {@link View3D.house}. For an
+     * app whose world lives in a scene its programs already reach into
+     * (Simulator). Disposing the stage removes the group, not the scene.
+     */
+    scene?: Scene;
+    /**
+     * Which axis is up in the app's scene (default `'z'`). Under `'y'` (a
+     * three.js world, as Simulator's programs build) the stage's own objects
+     * and its camera are turned to match; the camera, the display list, picks
+     * and the house's names for directions stay Z-up, and
+     * {@link View3D.toScene} / {@link View3D.fromScene} convert a point.
+     */
+    up?: 'z' | 'y';
+    /**
+     * Called after each draw with the renderer and the three camera it drew
+     * with, for passes of the app's own over the view (a secondary camera's
+     * picture in a corner).
+     */
+    onDraw?(renderer: StageRenderer, camera: PerspectiveCamera | OrthographicCamera): void;
     /**
      * Draw the orientation gizmo: `true` (the default) in the top-right
      * corner, `'top-left'` where the app keeps a panel at the top right,
@@ -85,10 +119,22 @@ export interface StageOptions extends GestureOptions {
      * scroll over the view. `'after-press'`: only once the view has been
      * pressed, until the pointer leaves it, so a page scrolling past an
      * embedded view is not caught by it. A pinch (Ctrl + wheel) always zooms
-     * the view, never the page. Default: `'after-press'` in a frame
-     * (`isEmbedded()`), `'always'` standalone.
+     * the view, never the page. Default: `'always'`, standalone or embedded,
+     * as in Modeler (DR-049). `'after-press'` is an override for an app that
+     * asks for it; none does by default.
      */
     wheel?: 'always' | 'after-press';
+    /**
+     * Every plain scroll zooms about the cursor, from a mouse wheel or a
+     * trackpad alike; a swipe never orbits (a drag does). The browser cannot
+     * say which device sent a scroll, and a smooth-scrolling mouse reads as a
+     * trackpad to the guess, so a view-only view does not guess (DR-049,
+     * owner 2026-12-14). A pinned device (`commonplace.pointingDevice`) still
+     * wins: pinned to a trackpad, a swipe orbits as in Modeler. Shift or ⌘ +
+     * scroll pans. Default: true on a view-only view (`leftOrbits` not false),
+     * false in an editor, which guesses as Modeler does.
+     */
+    scrollZooms?: boolean;
     /**
      * The touch model for two and three fingers (§20 *Touch*). Default: the
      * person's own, `commonplace.touchCamera` on this device, else Orbit.
@@ -108,12 +154,49 @@ export interface StageOptions extends GestureOptions {
      */
     metersPerUnit?: number;
     /**
+     * The grid's and the scale bar's units (default `'metric'`): `'imperial'`
+     * steps the grid through fractions of the inch, the inch, the foot and
+     * decades of the foot, and letters the bar in feet and inches, as
+     * Modeler does for a document in feet.
+     */
+    units?: GroundUnits;
+    /**
+     * The projection the view starts in (default `'parallel'`, as Modeler
+     * starts a new person). The gizmo's switch changes it.
+     */
+    projection?: Projection;
+    /**
      * Draw hard edges and folds that faces hide as short, fine, half-ink
      * dashes (default false): for thin parts and sheets, whose far side
      * matters.
      */
     hiddenEdges?: boolean;
 }
+
+/**
+ * Daylight for {@link View3D.setSun}: a sun at an azimuth and elevation (in
+ * degrees: clockwise from +Y, north, and up from the ground; `solar.ts` gives
+ * both for a place and a time), casting hard shadows.
+ */
+export interface SunLight {
+    readonly azimuth: number;
+    readonly elevation: number;
+    /**
+     * The light every face gets, as a fraction of its color (default 0.69:
+     * a wall in shade prints about 217/255, as the 2010 Google Maps 3D sheets
+     * did).
+     */
+    readonly floor?: number;
+    /** The sun's own light on a face square to it, as a fraction (default 0.54: with the floor, a sunlit wall prints white). */
+    readonly key?: number;
+    /** Cast shadows (default true). Faces of the display list cast and take them; the app's own objects do where it sets `castShadow` / `receiveShadow`. */
+    readonly shadows?: boolean;
+    /** The shadow map's side in texels (default 4096). */
+    readonly mapSize?: number;
+}
+
+const DAY_FLOOR = 0.69;
+const DAY_KEY = 0.54;
 
 const PEN = TECHNICAL.pen ?? { hair: 0.18, object: 0.35, frame: 0.7 };
 const T = TECHNICAL.tokens;
@@ -163,40 +246,6 @@ function token(probe: HTMLElement, name: string): { color: Color; alpha: number 
     return { color: new Color().setRGB((n[0] ?? 128) / 255, (n[1] ?? 128) / 255, (n[2] ?? 128) / 255, 'srgb'), alpha: n[3] ?? 1 };
 }
 
-/** Segment (`a` → `b`) cut into dashes by `pattern` (on, off, on, off … in world units). */
-export function dashSegment(a: Vec3, b: Vec3, pattern: readonly number[], out: number[]): void {
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-    if (len === 0 || pattern.length === 0) return;
-    let t = 0;
-    let k = 0;
-    while (t < len) {
-        const step = Math.min(pattern[k], len - t);
-        if (k % 2 === 0) {
-            const s = t / len, e = (t + step) / len;
-            out.push(a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s,
-                a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e, a[2] + (b[2] - a[2]) * e);
-        }
-        t += step;
-        k = (k + 1) % pattern.length;
-    }
-}
-
-/** A body's edges sorted by how they are drawn: solid ink, soft hairline, and dashed creases (already cut). */
-export function edgeStrokes(positions: Float32Array, kinds: Uint8Array, dash: number): { ink: number[]; soft: number[] } {
-    const ink: number[] = [];
-    const soft: number[] = [];
-    for (let s = 0; s < kinds.length; s++) {
-        const a: Vec3 = [positions[s * 6], positions[s * 6 + 1], positions[s * 6 + 2]];
-        const b: Vec3 = [positions[s * 6 + 3], positions[s * 6 + 4], positions[s * 6 + 5]];
-        const kind = EDGE_KINDS[kinds[s]] ?? 'hard';
-        if (kind === 'soft') soft.push(...a, ...b);
-        else if (kind === 'valley') dashSegment(a, b, [dash, dash * 0.7], ink);
-        else if (kind === 'mountain') dashSegment(a, b, [dash * 1.6, dash * 0.6, dash * 0.2, dash * 0.6], ink);
-        else ink.push(...a, ...b);
-    }
-    return { ink, soft };
-}
-
 /** Every edge but a soft one, as the short fine dashes a hidden edge is drawn in. */
 export function hiddenStrokes(positions: Float32Array, kinds: Uint8Array, dash: number): number[] {
     const out: number[] = [];
@@ -222,14 +271,32 @@ export class View3D {
     readonly canvas: HTMLCanvasElement;
     private readonly host: HTMLElement;
     private readonly opts: StageOptions;
-    private readonly renderer: StageRenderer;
-    private readonly scene = new Scene();
+    /** What draws the view: the stage's WebGL renderer unless the app gave one. */
+    readonly renderer: StageRenderer;
+    /** The scene drawn: the app's ({@link StageOptions.scene}) or the stage's own. */
+    readonly scene: Scene;
+    /**
+     * The stage's own objects (lights, grid, world frame, the display list and
+     * its selection), as one group in {@link scene}, turned to the app's up
+     * axis. An app that sweeps its scene between runs spares this group.
+     */
+    readonly house = new Group();
+    private readonly paperFloor = new AmbientLight(0xffffff, Math.PI * PAPER_FACE_FLOOR);
+    private three: PerspectiveCamera | OrthographicCamera;
     private readonly perspective = new PerspectiveCamera();
     private readonly parallel = new OrthographicCamera();
     private readonly sun = new DirectionalLight(0xffffff, Math.PI * PAPER_FACE_KEY);
+    /** The sun of {@link setSun}, beside the paper key it replaces. */
+    private readonly daylight = new DirectionalLight(0xffffff, Math.PI * DAY_KEY);
+    private daySun: SunLight | null = null;
     private readonly model = new Group();
     private readonly overlay = new Group();
     private readonly ground = new Group();
+    private readonly groundMaterial = createGroundGridMaterial();
+    private groundMesh: Mesh | null = null;
+    private pixelRatio = 1;
+    /** When the scale bar owes its settle layout (Modeler's 150 ms), the redraw that lays it out. */
+    private settleTimer: ReturnType<typeof setTimeout> | undefined;
     private readonly probe: HTMLSpanElement;
     private readonly front = new MeshLambertMaterial({ side: FrontSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     private readonly back = new MeshLambertMaterial({ side: BackSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
@@ -239,6 +306,16 @@ export class View3D {
     private readonly lift = { value: 0 };
     private readonly ink = lifted(new LineMaterial({ linewidth: penMmToCssPx(PEN.object) }), this.lift, 'ink');
     private readonly softInk = lifted(new LineMaterial({ linewidth: penMmToCssPx(PEN.hair) }), this.lift, 'soft');
+    /** Technical's hard marks, widened toward their ends (contract §6; Modeler's VertexEmphasisEdges). */
+    private readonly emphasisInk = lifted(new PerVertexWidthLineMaterial({ linewidth: penMmToCssPx(PEN.object) }), this.lift, 'emphasis');
+    /** CAD's inks: a body's marks in its categorical color (§19 "Color by entity"), at the hairline. */
+    private readonly entityInks = T.categorical.map((_, i) => lifted(new LineMaterial({ linewidth: HAIRLINE_CSS_PX }), this.lift, `entity-${i}`));
+    /** Diagrammatic's faces: the work's own color, unlit (contract §4.4). */
+    private readonly flatFaces = new MeshBasicMaterial({ side: DoubleSide, vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+    /** The display style set with {@link View3D.setDisplayStyle}, or null for the stage's own look. */
+    private style: DisplayStyle | null = null;
+    /** The display list's largest `edgeLift`. */
+    private listLift = 0;
     /** Edges behind faces: drawn only where the depth test fails. */
     private readonly hiddenInk = (() => {
         const m = lifted(new LineMaterial({ linewidth: penMmToCssPx(PEN.hair), transparent: true, opacity: HIDDEN_OPACITY, depthWrite: false }), this.lift, 'hidden');
@@ -246,15 +323,29 @@ export class View3D {
         return m;
     })();
     private readonly worldFrame: WorldFrame;
-    /** CSS px along the view's right edge that the app's own panel covers; framing centers in the rest. */
-    private insetRight = 0;
+    /** A Context's own axes, drawn in its frame while one is set (Modeler's ContextAxes). */
+    private contextAxes: WorldFrame | null = null;
+    private readonly contextGroup = new Group();
+    private localFrame: LocalFrame | null = null;
+    /** CSS px the app's own islands cover at each edge; framing centers in the rest (§18, DR-037). */
+    private insets: ViewInsets = { top: 0, right: 0, bottom: 0, left: 0 };
     private gizmo: OrientationGizmo | null = null;
     private readonly selectInk = new LineMaterial({ linewidth: 3 });
+    /** Line materials handed to the app by {@link lineMaterial}: sized with the view, disposed with it. */
+    private readonly appInks: LineMaterial[] = [];
     private readonly selectFill = new MeshBasicMaterial({
         side: DoubleSide, transparent: true, opacity: 0.18, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
     });
     private readonly cleanup: (() => void)[] = [];
     private list: DisplayList = [];
+    /** Whether a display list or {@link setBounds} has said where the model is (an empty view zooms without one). */
+    private hasModel = false;
+    /** Wheel zoom state kept between events (Modeler's catch: notches taken while parked). */
+    private readonly wheelScene: WheelScene = { near: 0, bounds: null, parkedCredit: 0 };
+    private readonly raycaster = new Raycaster();
+    /** The mark at the pivot of an orbit in flight (Modeler's OrbitPivotMarker): a dot and a halo, a fixed size on screen. */
+    private readonly pivotMark = new Group();
+    private pivot: Vec3 | null = null;
     private cam: OrbitCamera;
     private center: Vec3 = [0, 0, 0];
     private radius = 1;
@@ -281,7 +372,7 @@ export class View3D {
     constructor(host: HTMLElement, opts: StageOptions = {}) {
         this.host = host;
         this.opts = { mac: MAC, ...opts };
-        this.worldFrame = new WorldFrame(opts.metersPerUnit ?? 1);
+        this.worldFrame = new WorldFrame(opts.metersPerUnit ?? 1, opts.units ?? 'metric');
         if (opts.renderer) this.renderer = opts.renderer;
         else {
             const gl = new WebGLRenderer({ antialias: true, alpha: true });
@@ -289,7 +380,8 @@ export class View3D {
             gl.toneMapping = NoToneMapping;
             this.renderer = gl;
         }
-        this.renderer.setPixelRatio(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+        this.pixelRatio = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+        this.renderer.setPixelRatio(this.pixelRatio);
         this.canvas = this.renderer.domElement;
         // The drawing buffer is sized in device pixels (`setSize(…, false)`): the canvas fills its host in
         // CSS pixels here, or a high-density screen would draw it twice the host's size.
@@ -304,15 +396,31 @@ export class View3D {
         this.probe.hidden = true;
         host.append(this.probe);
         // three scales irradiance by the Lambert BRDF's 1/π, so π·f lights a face to fraction f of its color.
-        this.scene.add(new AmbientLight(0xffffff, Math.PI * PAPER_FACE_FLOOR), this.sun, this.ground, this.model, this.content, this.overlay);
+        this.scene = opts.scene ?? new Scene();
+        this.three = this.perspective;
+        this.house.name = 'view3d';
+        // Z-up into a Y-up scene: (x, y, z) -> (x, z, -y), a quarter turn about x.
+        if (opts.up === 'y') this.house.rotation.x = -Math.PI / 2;
+        this.house.add(this.paperFloor, this.sun, this.ground, this.model, this.overlay, this.worldFrame.group, this.contextGroup, this.pivotMark);
+        this.contextGroup.matrixAutoUpdate = false;
+        this.pivotMark.visible = false;
+        this.pivotMark.renderOrder = PIVOT_RENDER_ORDER;
+        for (const [px, opacity, segments] of [[PIVOT_DOT_PX, 0.95, 16], [PIVOT_HALO_PX, 0.25, 24]] as const) {
+            const mark = new Mesh(new SphereGeometry(1, segments, Math.round(segments * 0.75)), new MeshBasicMaterial({ transparent: true, opacity, depthTest: false, depthWrite: false, toneMapped: false }));
+            mark.scale.setScalar(px);
+            mark.renderOrder = PIVOT_RENDER_ORDER - (px === PIVOT_HALO_PX ? 1 : 0);
+            this.pivotMark.add(mark);
+        }
         this.worldFrame.group.visible = opts.ground !== false;
-        this.scene.add(this.worldFrame.group);
-        this.cam = initialCamera(this.center, this.radius, this.aspect);
+        // The app's content is in the app's own axes, beside the house.
+        this.scene.add(this.house, this.content);
+        this.cam = this.framed(initialCamera(this.center, this.radius, this.aspect, undefined, opts.projection ?? 'parallel'));
         if (opts.gizmo !== false) {
             this.gizmo = new OrientationGizmo(host, {
-                camera: () => this.cam,
-                setView: (name) => this.grab(this.clearOfInset(viewPreset(this.cam, name, this.center, this.radius, this.aspect))),
-                setCamera: (cam) => this.grab(cam),
+                // In a Context the gizmo shows, and turns to, the Context's axes (Modeler, ADR-044).
+                camera: () => (this.localFrame ? cameraIntoFrame(this.localFrame, this.cam) : this.cam),
+                setView: (name) => this.grab(this.presetCamera(name)),
+                setCamera: (cam) => this.grab(this.localFrame ? cameraOutOf(this.localFrame, cam) : cam),
                 orbit: (dx, dy) => this.grab(orbitBy(this.cam, dx / (2 * Math.PI) * this.viewport.height, dy / (2 * Math.PI) * this.viewport.height, this.viewport.height)),
                 toggleProjection: () => this.grab(withProjection(this.cam, this.cam.projection === 'parallel' ? 'perspective' : 'parallel')),
             }, opts.gizmo === 'top-left' ? 'top-left' : 'top-right');
@@ -330,12 +438,14 @@ export class View3D {
     setDisplayList(list: DisplayList, opts: { fit?: boolean } = {}): void {
         const first = this.list.length === 0;
         this.list = list;
-        this.lift.value = Math.max(0, ...list.map((b) => b.edgeLift ?? 0));
+        this.listLift = Math.max(0, ...list.map((b) => b.edgeLift ?? 0));
+        this.liftEdges();
         this.selected = null;
         this.hovered = null;
         const sphere = boundingSphere(boundsOf(list));
         this.center = sphere.center;
         this.radius = sphere.radius;
+        this.hasModel = list.length > 0;
         this.rebuild();
         if (opts.fit ?? first) this.fit();
         else this.requestDraw();
@@ -351,6 +461,7 @@ export class View3D {
         const regrid = Math.abs(Math.log10(r) - Math.log10(this.radius)) > 0.3 || Math.hypot(center[0] - this.center[0], center[1] - this.center[1]) > this.radius;
         this.center = center;
         this.radius = r;
+        this.hasModel = true;
         this.worldFrame.setReach(r);
         if (regrid) this.rebuildGround();
         if (opts.fit) this.fit();
@@ -388,11 +499,15 @@ export class View3D {
         this.ink.color = css(T.ink);
         this.softInk.color = css(T.ink);
         this.hiddenInk.color = css(T.ink);
+        this.emphasisInk.color = css(T.ink);
+        this.entityInks.forEach((m, i) => { m.color = css(T.categorical[i]); });
         this.worldFrame.recolor(T.axes.map(css), css(T.ink), paper);
+        this.contextAxes?.recolor(T.axes.map(css), css(T.ink), paper);
         this.selectInk.color = css(T.selection);
         this.selectFill.color = css(T.selection);
+        for (const m of this.pivotMark.children) ((m as Mesh).material as MeshBasicMaterial).color = css(T.selection);
         // Face colors are baked into the faces: re-read them.
-        if (this.list.some((b) => b.faces?.colors || b.faces?.rgb)) this.rebuild();
+        if (this.list.some((b) => b.faces?.colors || b.faces?.rgb) || this.style?.faces === 'authored') this.rebuild();
         else this.rebuildGround();
         this.requestDraw();
     }
@@ -434,7 +549,8 @@ export class View3D {
             this.spinAt = now;
             const h = this.viewport.height;
             // orbitBy turns a full circle for a drag the view's height.
-            if (dt > 0) this.camera = orbitBy(this.cam, h * (this.spinRate / 60000) * dt, 0, h);
+            // The eye goes round counterclockwise seen from above (a drag left), as it always has.
+            if (dt > 0) this.camera = orbitBy(this.cam, -h * (this.spinRate / 60000) * dt, 0, h);
             this.spinFrame = requestAnimationFrame(step);
         };
         this.spinFrame = requestAnimationFrame(step);
@@ -445,41 +561,324 @@ export class View3D {
         return worldPerPixel(this.cam, this.viewport.height);
     }
 
-    /** Frame the whole model from where the camera looks now. */
+    /** Frame the whole model from where the camera looks now (Modeler's zoom extents). */
     fit(): void {
-        this.camera = this.clearOfInset(fitSphere(this.cam, this.center, this.radius, this.aspect));
+        this.camera = this.framed(this.cam);
     }
 
     /** Look from a preset; every preset but Iso is parallel. */
     setView(name: ViewPresetName): void {
-        this.camera = this.clearOfInset(viewPreset(this.cam, name, this.center, this.radius, this.aspect));
+        this.camera = this.presetCamera(name);
     }
 
     /**
      * CSS px along the view's right edge that the app's own floating panel
-     * covers (0: none, or folded). Fit and the views then center the model
-     * in the part of the view left clear (HOUSE_STYLE §18). The camera does
-     * not move until the next fit.
+     * covers (0: none, or folded). Shorthand for {@link setInsets} with the
+     * right edge only.
      */
     setInset(right: number): void {
-        this.insetRight = Math.max(0, right);
+        this.setInsets({ ...this.insets, right: Math.max(0, right) });
     }
 
-    /** `cam` slid so what it centers sits in the middle of the clear part of the view. */
-    private clearOfInset(cam: OrbitCamera): OrbitCamera {
-        const { width, height } = this.viewport;
-        // A narrow view: the panel covers it, there is nothing to center in.
-        if (!(this.insetRight > 0) || width === 0 || this.insetRight >= width / 2) return cam;
-        return panBy(cam, -this.insetRight / 2, 0, height);
+    /**
+     * CSS px the app's floating islands (header, rail, panel, footer) cover
+     * at each edge. Fit and the views then frame the model in the part of the
+     * view left clear (HOUSE_STYLE §18, DR-037), as Modeler does. The camera
+     * does not move until the next fit.
+     */
+    setInsets(insets: Partial<ViewInsets>): void {
+        const clean = (n: number | undefined) => Math.max(0, Number.isFinite(n) ? (n as number) : 0);
+        this.insets = { top: clean(insets.top), right: clean(insets.right), bottom: clean(insets.bottom), left: clean(insets.left) };
+    }
+
+    /** `cam`'s look at the model, framed in the clear region; an empty view stands Modeler's 17.3 m from the origin. */
+    private framed(cam: OrbitCamera, from?: Vec3): OrbitCamera {
+        const metersPerUnit = this.opts.metersPerUnit ?? 1;
+        return this.hasModel
+            ? fitInClearRegion(cam, this.center, this.radius, this.viewport, this.insets, { from })
+            : fitInClearRegion(cam, [0, 0, 0], null, this.viewport, this.insets, { from, emptyDistance: EMPTY_DISTANCE_M / metersPerUnit });
+    }
+
+    /**
+     * A preset's camera (every preset but Iso parallel), framed in the clear
+     * region. In a Context the preset is the Context's: Front looks along its
+     * own +Y (Modeler, ADR-044).
+     */
+    private presetCamera(name: ViewPresetName): OrbitCamera {
+        const preset = VIEW_PRESETS[name];
+        const f = this.localFrame;
+        const from = f ? dirOutOf(f, preset.from) : preset.from;
+        const up = f ? dirOutOf(f, preset.up) : preset.up;
+        const turned = withProjection({ ...this.cam, poleUp: up }, name === 'iso' ? this.cam.projection : 'parallel');
+        return this.framed(turned, from);
+    }
+
+    /**
+     * Enter a Context: draw its own lettered axes in `frame` (house Z-up
+     * axes; null leaves it), turn the gizmo and the views to that frame, and
+     * recede the world axes and the grid to {@link CONTEXT_RECEDE_OPACITY},
+     * as Modeler does inside a Context (ADR-044, ADR-099 D3).
+     */
+    setContextFrame(frame: LocalFrame | null): void {
+        this.localFrame = frame;
+        if (frame && !this.contextAxes) {
+            this.contextAxes = new WorldFrame(this.opts.metersPerUnit ?? 1, this.opts.units ?? 'metric');
+            this.contextAxes.setParts({ scaleBar: false });
+            this.contextAxes.setResolution(this.viewport.width, this.viewport.height);
+            this.contextGroup.add(this.contextAxes.group);
+            this.recolor();
+        }
+        if (frame) {
+            const [o, x, y, z] = [frame.origin, frame.x, frame.y, frame.z];
+            this.contextGroup.matrix.set(x[0], y[0], z[0], o[0], x[1], y[1], z[1], o[1], x[2], y[2], z[2], o[2], 0, 0, 0, 1);
+            this.contextGroup.matrixWorldNeedsUpdate = true;
+            this.contextAxes!.setReach(this.radius);
+        }
+        this.contextGroup.visible = frame !== null;
+        const recede = frame ? CONTEXT_RECEDE_OPACITY : 1;
+        this.worldFrame.setOpacity(recede);
+        this.groundMaterial.uniforms.uOpacity.value = recede;
+        this.requestDraw();
     }
 
     setProjection(projection: Projection): void {
         this.camera = withProjection(this.cam, projection);
     }
 
+    /** World units a CSS pixel spans at `p`'s depth. */
+    private pixelAt(p: Vec3): number {
+        const c = this.cam;
+        if (c.projection === 'parallel') return worldPerPixel(c, this.viewport.height);
+        const depth = Math.max(dot(sub(p, c.eye), basis(c).forward), 1e-9);
+        return this.viewport.height > 0 ? (2 * depth * Math.tan((c.fov * Math.PI) / 360)) / this.viewport.height : 1;
+    }
+
+    /**
+     * Start an orbit at (`x`, `y`) CSS px: pick the pivot (the app's
+     * selection unless Alt, else the model under the cursor, else the
+     * model's depth), put the target on the view axis at its depth, and
+     * show its mark.
+     */
+    private beginOrbit(x: number, y: number, alt: boolean): void {
+        const pivot = resolveOrbitPivot(this.cam, toNdc(x, y, this.viewport), this.aspect, {
+            selectionCenter: this.opts.selectionCenter?.() ?? null,
+            ignoreSelection: alt,
+            hit: (ray) => this.firstSurface(ray),
+            extentsCenter: this.hasModel ? this.center : null,
+        });
+        this.pivot = pivot;
+        this.camera = reseatTarget(this.cam, pivot);
+        this.pivotMark.visible = true;
+        this.requestDraw();
+    }
+
+    private endOrbit(): void {
+        if (!this.pivot) return;
+        this.pivot = null;
+        this.pivotMark.visible = false;
+        this.requestDraw();
+    }
+
+    /**
+     * What the wheel zooms toward: the model's bounds and the first surface
+     * along a ray, from the display list's faces and the meshes the app put
+     * in {@link content}, whichever is nearer.
+     */
+    private zoomScene(): WheelScene {
+        const w = this.wheelScene;
+        const d = distance(this.cam);
+        w.near = Math.min(clipPlanes(this.radius).near, d / 100);
+        w.bounds = this.hasModel ? { center: this.center, radius: this.radius } : null;
+        w.hit = (ray) => this.firstSurface(ray);
+        return w;
+    }
+
+    /** Distance along `ray` (house axes) to the first face of the model, or null. */
+    private firstSurface(ray: Ray): number | null {
+        const listHit = pickFace(this.list, ray)?.distance ?? null;
+        let contentHit: number | null = null;
+        const surfaces = this.contentSurfaces();
+        if (surfaces.length) {
+            this.raycaster.set(new Vector3(...this.toScene(ray.origin)), new Vector3(...this.toScene(ray.direction)));
+            const hit = this.raycaster.intersectObjects(surfaces, false)[0];
+            if (hit) contentHit = hit.distance;
+        }
+        if (listHit === null) return contentHit;
+        return contentHit === null ? listHit : Math.min(listHit, contentHit);
+    }
+
+    /**
+     * The app's surfaces the wheel and an orbit's pivot read: every shown
+     * mesh in {@link content}, or, when the app passed its own `scene`,
+     * everything in it beside the house. Lines are not surfaces: a fat
+     * line's raycast also needs a camera and throws without one, which
+     * stopped every wheel zoom and orbit in a scene with drawn edges.
+     */
+    private contentSurfaces(): Mesh[] {
+        const out: Mesh[] = [];
+        const roots = this.opts.scene ? this.scene.children.filter((o) => o !== this.house) : [this.content];
+        for (const root of roots) {
+            root.traverseVisible((o) => {
+                if (!(o instanceof Mesh) || isLine(o) || !shown(o)) return;
+                out.push(o);
+            });
+        }
+        return out;
+    }
+
     /** What is under (`x`, `y`) CSS px from the canvas's top left. */
     pick(x: number, y: number): DisplayHit | null {
         return pickAt(this.list, this.cam, this.viewport, x, y, { showSoft: this.showSoft });
+    }
+
+    /** A point or direction from the house's Z-up axes into the scene's (the identity unless `up` is `'y'`). */
+    toScene(v: Vec3): Vec3 {
+        return this.opts.up === 'y' ? [v[0], v[2], -v[1]] : [v[0], v[1], v[2]];
+    }
+
+    /** A point or direction from the scene's axes into the house's Z-up ones. */
+    fromScene(v: Vec3): Vec3 {
+        return this.opts.up === 'y' ? [v[0], -v[2], v[1]] : [v[0], v[1], v[2]];
+    }
+
+    /** The three.js camera of the last draw, in the scene's axes (for an app's sprites, read-backs and passes). */
+    get threeCamera(): PerspectiveCamera | OrthographicCamera {
+        return this.three;
+    }
+
+    /**
+     * Show or hide parts of the world frame (all shown by default), as a
+     * display style asks: the grid, the lettered axes with the origin, and
+     * the ground scale bar.
+     */
+    setFrame(parts: { grid?: boolean; axes?: boolean; scaleBar?: boolean }): void {
+        if (parts.grid !== undefined) this.ground.visible = parts.grid;
+        this.worldFrame.setParts(parts);
+        this.requestDraw();
+    }
+
+    /**
+     * Draw in one of the canonical display styles (HOUSE_STYLE §19, the
+     * Display Style Contract), as Modeler's viewport does, or `null` for the
+     * stage's own look (the default: lit face colors, plain pens). A style
+     * sets the pens (CAD: a one-pixel hairline), Technical's widened line
+     * ends, Sketching's hand-drawn strokes, CAD's color by entity (one
+     * categorical color per body), the faces (paper, ignoring stored colors;
+     * Diagrammatic: the work's own color, unlit) and which parts of the
+     * world frame show. Its colors are House tokens and follow the theme.
+     */
+    setDisplayStyle(style: DisplayStyle | null): void {
+        this.style = style;
+        const object = style ? objectStrokeCssPx(style) : penMmToCssPx(PEN.object);
+        const hair = style ? (style.pen ? penMmToCssPx(style.pen.hair) : HAIRLINE_CSS_PX) : penMmToCssPx(PEN.hair);
+        this.ink.linewidth = object;
+        this.emphasisInk.linewidth = object;
+        this.softInk.linewidth = hair;
+        this.hiddenInk.linewidth = hair;
+        this.setFrame({ grid: style?.grid ?? true, axes: style?.axes ?? true, scaleBar: style ? style.grid && style.scaleBar : true });
+        this.liftEdges();
+        this.rebuild();
+        this.requestDraw();
+    }
+
+    /**
+     * How far edges show through faces: the list's `edgeLift`, or under a
+     * wobble its roughness, so a hand-drawn mark that dips behind its own
+     * face still shows (Modeler's sketchLift).
+     */
+    private liftEdges(): void {
+        const wobble = this.style?.wobble;
+        this.lift.value = Math.max(this.listLift, wobble ? wobble.roughness / (this.opts.metersPerUnit ?? 1) : 0);
+    }
+
+    /** The display style set with {@link setDisplayStyle}, or null. */
+    get displayStyle(): DisplayStyle | null {
+        return this.style;
+    }
+
+    /**
+     * Turn the stage's paper light (an even floor and a key from the eye) on
+     * or off (default on), for an app whose world brings lights of its own.
+     */
+    setPaperLight(on: boolean): void {
+        this.paperFloor.visible = on;
+        this.sun.visible = on;
+        this.requestDraw();
+    }
+
+    /**
+     * Light the view by daylight instead of the paper light: an even floor
+     * and a sun at `sun.azimuth`, `sun.elevation` (degrees), casting hard
+     * shadows. Below the horizon the sun is out and every face takes the
+     * floor alone. `null` goes back to the paper light. The shadow map
+     * follows the view, centered on the target and only as wide as the
+     * ground in view, so its texels stay small at any zoom and a low sun's
+     * long shadow keeps a hard edge. An app that passes its own renderer
+     * gets its shadow map turned on here.
+     */
+    setSun(sun: SunLight | null): void {
+        this.daySun = sun;
+        if (!sun) {
+            this.house.remove(this.daylight, this.daylight.target);
+            this.daylight.visible = false;
+            this.daylight.castShadow = false;
+            this.paperFloor.intensity = Math.PI * PAPER_FACE_FLOOR;
+            this.sun.visible = this.paperFloor.visible;
+            this.requestDraw();
+            return;
+        }
+        const shadows = sun.shadows !== false;
+        // In the house only while it shines, so the paper light's switch never meets it.
+        if (!this.daylight.parent) this.house.add(this.daylight, this.daylight.target);
+        this.sun.visible = false;
+        this.paperFloor.visible = true;
+        this.paperFloor.intensity = Math.PI * (sun.floor ?? DAY_FLOOR);
+        this.daylight.intensity = Math.PI * (sun.key ?? DAY_KEY);
+        this.daylight.visible = sun.elevation > 0;
+        this.daylight.castShadow = shadows;
+        if (shadows) {
+            const size = sun.mapSize ?? 4096;
+            if (this.daylight.shadow.mapSize.x !== size) {
+                this.daylight.shadow.mapSize.set(size, size);
+                this.daylight.shadow.map?.dispose();
+                this.daylight.shadow.map = null;
+            }
+            const map = (this.renderer as Partial<WebGLRenderer>).shadowMap;
+            if (map && !map.enabled) {
+                map.enabled = true;
+                if (!this.opts.renderer) map.type = PCFShadowMap;
+                map.needsUpdate = true;
+            }
+            for (const mesh of this.model.children) { mesh.castShadow = true; mesh.receiveShadow = true; }
+        }
+        this.requestDraw();
+    }
+
+    /** The daylight of {@link setSun}, or null under the paper light. */
+    get daylightSun(): SunLight | null {
+        return this.daySun;
+    }
+
+    /** Stand the sun over the target and fit its shadow map to the ground in view. */
+    private placeDaylight(): void {
+        const sun = this.daySun;
+        if (!sun || !this.daylight.visible) return;
+        const az = sun.azimuth * Math.PI / 180, el = sun.elevation * Math.PI / 180;
+        const dir: Vec3 = [Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el)];
+        const t = this.cam.target;
+        const reach = 2.5 * this.radius;
+        this.daylight.target.position.set(...t);
+        this.daylight.position.set(t[0] + dir[0] * reach, t[1] + dir[1] * reach, t[2] + dir[2] * reach);
+        const { width, height } = this.viewport;
+        const half = Math.min(Math.max(this.worldPerPixel * Math.max(width, height) / 2 * 1.25, this.radius * 0.05), this.radius * 1.2);
+        const c = this.daylight.shadow.camera;
+        if (Math.abs(c.right - half) > half * 0.01 || c.far !== reach + 2 * this.radius) {
+            Object.assign(c, { left: -half, right: half, top: half, bottom: -half, near: reach * 0.02, far: reach + 2 * this.radius });
+            c.updateProjectionMatrix();
+        }
+        // Acne off without lifting shadows off their feet: a bias of a few texels, in the model's own size.
+        this.daylight.shadow.normalBias = this.radius * 3e-4;
+        this.daylight.shadow.bias = -0.0004;
     }
 
     dispose(): void {
@@ -488,10 +887,15 @@ export class View3D {
         this.spinOn = false;
         cancelAnimationFrame(this.spinFrame);
         for (const off of this.cleanup) off();
+        clearTimeout(this.settleTimer);
         for (const group of [this.model, this.overlay, this.ground]) disposeChildren(group);
-        for (const m of [this.front, this.frontColored, this.back, this.ink, this.softInk, this.hiddenInk, this.selectInk, this.selectFill]) m.dispose();
+        this.groundMaterial.dispose();
+        for (const m of [this.front, this.frontColored, this.back, this.ink, this.softInk, this.hiddenInk, this.emphasisInk, ...this.entityInks, this.flatFaces, this.selectInk, this.selectFill, ...this.appInks]) m.dispose();
         this.worldFrame.dispose();
+        this.daylight.shadow.map?.dispose();
+        this.contextAxes?.dispose();
         this.gizmo?.dispose();
+        this.scene.remove(this.house, this.content);
         this.renderer.dispose();
         this.canvas.remove();
         this.probe.remove();
@@ -512,10 +916,31 @@ export class View3D {
     private resize(): void {
         const { width, height } = this.viewport;
         this.renderer.setSize(width, height, false);
-        for (const m of [this.ink, this.softInk, this.hiddenInk, this.selectInk]) m.resolution.set(width, height);
+        for (const m of [this.ink, this.softInk, this.hiddenInk, this.emphasisInk, ...this.entityInks, this.selectInk, ...this.appInks]) m.resolution.set(width, height);
         this.worldFrame.setResolution(width, height);
+        this.contextAxes?.setResolution(width, height);
         this.opts.onResize?.(width, height);
         this.requestDraw();
+    }
+
+    /**
+     * A line material for the app's own {@link content} (a tileset's edges, a
+     * map's curbs) drawn with the stage's pen: widths in millimeters of the
+     * house pens (`object` by default), kept at the view's resolution, and
+     * lifted toward the eye by `lift` world units so an edge that lies on a
+     * face wins the depth test without a polygon offset. The view disposes it.
+     */
+    lineMaterial(opts: { color?: Color | string | number; pen?: keyof typeof PEN | number; lift?: number; opacity?: number } = {}): LineMaterial {
+        const pen = typeof opts.pen === 'number' ? opts.pen : PEN[opts.pen ?? 'object'] ?? PEN.object;
+        const translucent = opts.opacity !== undefined && opts.opacity < 1;
+        const m = new LineMaterial({ linewidth: penMmToCssPx(pen), transparent: translucent, opacity: opts.opacity ?? 1 });
+        if (opts.color !== undefined) m.color = new Color(opts.color);
+        const lift = { value: opts.lift ?? 0 };
+        if (lift.value > 0) lifted(m, lift, `app-${this.appInks.length}`);
+        const { width, height } = this.viewport;
+        m.resolution.set(width, height);
+        this.appInks.push(m);
+        return m;
     }
 
     /** Draw on the next frame (after changing {@link content}); several calls in one frame draw once. */
@@ -527,10 +952,34 @@ export class View3D {
     /** Draw now (normally the stage draws itself on the next frame after a change). */
     draw(): void {
         const three = this.syncCamera();
-        this.sun.position.copy(three.position);
-        if (this.worldFrame.group.visible) this.worldFrame.update(this.cam, three, this.viewport);
-        this.gizmo?.update(this.cam);
+        // The key light stands at the eye, in the house's own (Z-up) space.
+        this.sun.position.set(...this.cam.eye);
+        this.placeDaylight();
+        if (this.groundMesh && this.ground.visible) {
+            this.groundMaterial.uniforms.uHideAxes.value = this.worldFrame.group.visible && this.worldFrame.showsAxes ? 1 : 0;
+            updateGroundGridView(this.groundMaterial, this.cam, this.aspect, three.far, this.pixelRatio);
+        }
+        if (this.worldFrame.group.visible) {
+            const facing = this.house.quaternion.clone().invert().multiply(three.quaternion);
+            // The scale bar holds still while the camera moves and lays out once it rests (Modeler).
+            const settleIn = this.worldFrame.update(this.cam, facing, this.viewport, performance.now());
+            if (this.localFrame && this.contextAxes) {
+                const f = this.localFrame;
+                const frameTurn = new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(new Vector3(...f.x), new Vector3(...f.y), new Vector3(...f.z)));
+                this.contextAxes.update(cameraIntoFrame(f, this.cam), frameTurn.invert().multiply(facing), this.viewport);
+            }
+            if (settleIn !== null) {
+                clearTimeout(this.settleTimer);
+                this.settleTimer = setTimeout(() => this.requestDraw(), settleIn);
+            }
+        }
+        this.gizmo?.update(this.localFrame ? cameraIntoFrame(this.localFrame, this.cam) : this.cam);
+        if (this.pivot) {
+            this.pivotMark.position.set(...this.pivot);
+            this.pivotMark.scale.setScalar(this.pixelAt(this.pivot));
+        }
         this.renderer.render(this.scene, three);
+        this.opts.onDraw?.(this.renderer, three);
     }
 
     /** Put the orbit camera onto the three camera for its projection. */
@@ -547,9 +996,10 @@ export class View3D {
         } else {
             Object.assign(three, { fov: c.fov, aspect: this.aspect, near: Math.min(clip.near, d / 100), far });
         }
-        three.position.set(...c.eye);
-        three.up.set(...up);
-        three.lookAt(...c.target);
+        three.position.set(...this.toScene(c.eye));
+        three.up.set(...this.toScene(up));
+        three.lookAt(...this.toScene(c.target));
+        this.three = three;
         three.updateProjectionMatrix();
         three.updateMatrixWorld();
         return three;
@@ -590,7 +1040,7 @@ export class View3D {
         disposeChildren(this.model);
         this.softLines = [];
         const dash = this.radius / 40;
-        for (const body of this.list) {
+        this.list.forEach((body, index) => {
             if (body.faces) {
                 let geometry = new BufferGeometry();
                 geometry.setAttribute('position', new BufferAttribute(body.faces.positions, 3));
@@ -602,7 +1052,20 @@ export class View3D {
                     geometry.computeVertexNormals();
                 }
                 const { colors: tokens, rgb: own, entity } = body.faces;
-                const colors = (tokens || own) && entity ? this.faceColors(tokens, own, entity) : null;
+                const law = this.style?.faces;
+                // Paper styles draw paper whatever the work stores; Diagrammatic draws its colors unlit.
+                const colors = law === 'paper' ? null
+                    : law === 'authored' ? (entity ? this.faceColors(tokens, own, entity) : null)
+                    : (tokens || own) && entity ? this.faceColors(tokens, own, entity) : null;
+                if (law === 'authored') {
+                    if (geometry.index) geometry = geometry.toNonIndexed();
+                    const triangles = geometry.getAttribute('position').count / 3;
+                    const paper = this.front.color;
+                    const rgb = new Float32Array(triangles * 9);
+                    for (let t = 0; t < triangles; t++) for (let k = 0; k < 3; k++) (colors?.[t] ?? paper).toArray(rgb, t * 9 + k * 3);
+                    geometry.setAttribute('color', new BufferAttribute(rgb, 3));
+                    this.model.add(new Mesh(geometry, this.flatFaces));
+                } else {
                 if (colors) {
                     // A vertex shared by faces of two colors needs a copy for each: one per triangle corner.
                     if (geometry.index) geometry = geometry.toNonIndexed();
@@ -610,30 +1073,48 @@ export class View3D {
                     colors.forEach((c, t) => { for (let k = 0; k < 3; k++) c.toArray(rgb, t * 9 + k * 3); });
                     geometry.setAttribute('color', new BufferAttribute(rgb, 3));
                 }
-                this.model.add(new Mesh(geometry, colors ? this.frontColored : this.front), new Mesh(geometry, this.back));
-            }
-            if (body.edges) {
-                const { ink, soft } = edgeStrokes(body.edges.positions, body.edges.kinds, dash);
-                if (this.opts.hiddenEdges) {
-                    const hidden = hiddenStrokes(body.edges.positions, body.edges.kinds, dash);
-                    if (hidden.length > 0) {
-                        const lines = this.lines(hidden, this.hiddenInk);
-                        lines.renderOrder = 1; // after the faces, so the depth it tests against is theirs
-                        this.model.add(lines);
-                    }
-                }
-                if (ink.length > 0) this.model.add(this.lines(ink, this.ink));
-                if (soft.length > 0) {
-                    const lines = this.lines(soft, this.softInk);
-                    lines.visible = this.showSoft;
-                    this.softLines.push(lines);
-                    this.model.add(lines);
+                const faces = [new Mesh(geometry, colors ? this.frontColored : this.front), new Mesh(geometry, this.back)];
+                if (this.daylight.castShadow) for (const m of faces) { m.castShadow = true; m.receiveShadow = true; }
+                this.model.add(...faces);
                 }
             }
-        }
+            if (body.edges) this.addEdges(body.edges, index, dash);
+        });
         this.worldFrame.setReach(this.radius);
         this.rebuildGround();
         this.rebuildOverlay();
+    }
+
+    /** A body's edges, inked in the display style (or the stage's own pens). */
+    private addEdges(edges: DisplayEdges, index: number, dash: number): void {
+        const style = this.style;
+        const styled = style && (style.wobble || style.vertexEmphasis)
+            ? styledStrokes(edges.positions, edges.kinds, edges.entity, style, { dash, objectPenPx: objectStrokeCssPx(style), metersPerUnit: this.opts.metersPerUnit })
+            : { ...edgeStrokes(edges.positions, edges.kinds, dash), inkWidths: null };
+        const { ink, soft, inkWidths } = styled;
+        const entityInk = style?.inkPolicy === 'entity' ? this.entityInks[index % this.entityInks.length] : null;
+        if (this.opts.hiddenEdges) {
+            const hidden = hiddenStrokes(edges.positions, edges.kinds, dash);
+            if (hidden.length > 0) {
+                const lines = this.lines(hidden, this.hiddenInk);
+                lines.renderOrder = 1; // after the faces, so the depth it tests against is theirs
+                this.model.add(lines);
+            }
+        }
+        if (ink.length > 0) {
+            if (inkWidths) {
+                const geometry = new PerVertexWidthLineGeometry();
+                geometry.setPositions(ink);
+                geometry.setWidths(inkWidths);
+                this.model.add(new LineSegments2(geometry, this.emphasisInk));
+            } else this.model.add(this.lines(ink, entityInk ?? this.ink));
+        }
+        if (soft.length > 0) {
+            const lines = this.lines(soft, entityInk ?? this.softInk);
+            lines.visible = this.showSoft;
+            this.softLines.push(lines);
+            this.model.add(lines);
+        }
     }
 
     /** The selected face's triangles or edge's segments, over the model. */
@@ -670,41 +1151,32 @@ export class View3D {
      * the model, every tenth a major line). The axes, the origin and the
      * scale bar are the {@link WorldFrame}'s.
      */
+    /**
+     * The ground grid: Modeler's scale-adaptive shader grid (`groundGrid.ts`),
+     * one plane that follows the view, in the cell and section inks. Built
+     * once; this re-reads its colors and its ladder.
+     */
     private rebuildGround(): void {
-        disposeChildren(this.ground);
         if (this.opts.ground === false) return;
-        const span = Math.max(this.radius, 1e-6);
-        const minor = 10 ** Math.floor(Math.log10(span));
-        const major = minor * 10;
-        const half = Math.max(major, Math.ceil((span * 4) / major) * major);
-        const cx = Math.round(this.center[0] / minor) * minor;
-        const cy = Math.round(this.center[1] / minor) * minor;
-        for (const { step, name, minorTier } of [
-            { step: minor, name: T.gridMinor, minorTier: true }, { step: major, name: T.gridMajor, minorTier: false },
-        ]) {
-            const points: number[] = [];
-            const lo = (c: number): number => Math.ceil((c - half) / step);
-            const hi = (c: number): number => Math.floor((c + half) / step);
-            // Every tenth minor line is a major one; the lines through the origin are the axes (WorldFrame).
-            const skip = (k: number): boolean => (minorTier && k % 10 === 0) || k === 0;
-            // Each line in pieces a minor step long: a line that passes behind the eye is clipped piece by
-            // piece, so the near grid stays drawn (one long line crossing the near plane can drop whole).
-            const along = (fixed: number, axis: 0 | 1): void => {
-                for (let t = -half; t < half - 1e-9; t += minor) {
-                    const a = axis === 0 ? [fixed, cy + t] : [cx + t, fixed];
-                    const b = axis === 0 ? [fixed, cy + t + minor] : [cx + t + minor, fixed];
-                    points.push(a[0], a[1], 0, b[0], b[1], 0);
-                }
-            };
-            for (let k = lo(cx); k <= hi(cx); k++) if (!skip(k)) along(k * step, 0);
-            for (let k = lo(cy); k <= hi(cy); k++) if (!skip(k)) along(k * step, 1);
-            const geometry = new BufferGeometry();
-            geometry.setAttribute('position', new Float32BufferAttribute(points, 3));
-            const { color, alpha } = token(this.probe, name);
-            const grid = new LineSegments(geometry, new LineBasicMaterial({ color, transparent: alpha < 1, opacity: alpha, depthWrite: false }));
-            grid.renderOrder = -1;
-            this.ground.add(grid);
+        if (!this.groundMesh) {
+            this.groundMesh = new Mesh(new PlaneGeometry(2, 2), this.groundMaterial);
+            this.groundMesh.frustumCulled = false;
+            this.groundMesh.raycast = groundGridRaycast;
+            this.groundMesh.renderOrder = -1;
+            this.ground.add(this.groundMesh);
         }
+        setGroundGridUnits(this.groundMaterial, this.opts.units ?? 'metric', this.opts.metersPerUnit ?? 1);
+        // A token with alpha is ink laid over the field the grid lies on, mixed in sRGB as Modeler
+        // mixes it (inkOverField: --grid-minor over --bg-canvas is #c1c1c1 in light).
+        const field = token(this.probe, T.field).color.getRGB({ r: 0, g: 0, b: 0 }, SRGBColorSpace);
+        const over = (name: string): Color => {
+            const { color, alpha } = token(this.probe, name);
+            const c = color.getRGB({ r: 0, g: 0, b: 0 }, SRGBColorSpace);
+            const mix = (a: number, b: number): number => a * alpha + b * (1 - alpha);
+            return new Color().setRGB(mix(c.r, field.r), mix(c.g, field.g), mix(c.b, field.b), SRGBColorSpace);
+        };
+        (this.groundMaterial.uniforms.uCellColor.value as Color).copy(over(T.gridMinor));
+        (this.groundMaterial.uniforms.uSectionColor.value as Color).copy(over(T.gridMajor));
     }
 
     // --- Input ------------------------------------------------------------------------
@@ -727,7 +1199,7 @@ export class View3D {
         return this.opts.oneFinger ?? (this.opts.leftOrbits !== false && !isEmbedded() ? 'orbit' : 'none');
     }
 
-    private local(e: MouseEvent): { x: number; y: number } {
+    private local(e: { clientX: number; clientY: number }): { x: number; y: number } {
         const r = this.canvas.getBoundingClientRect();
         return { x: e.clientX - r.left, y: e.clientY - r.top };
     }
@@ -735,7 +1207,7 @@ export class View3D {
     private listen(): void {
         const canvas = this.canvas;
         const mac = this.opts.mac ?? false;
-        let drag: { id: number; button: number; action: CameraAction | null; x0: number; y0: number; x: number; y: number; moved: boolean } | null = null;
+        let drag: { id: number; button: number; action: CameraAction | null; x0: number; y0: number; x: number; y: number; moved: boolean; alt?: boolean } | null = null;
         let lastMiddle: { at: number; x: number; y: number } | null = null;
 
         // Fingers: one is a tap (a pick) or, on a view-only page, an orbit; two or more are the camera.
@@ -760,7 +1232,7 @@ export class View3D {
             const keys = { shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey };
             // A pen is the primary button, precise, and never moves the camera (§20 Touch).
             const action = e.pointerType === 'pen' ? null : dragAction(e.button, keys, this.gestures());
-            drag = { id: e.pointerId, button: e.button, action, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, moved: false };
+            drag = { id: e.pointerId, button: e.button, action, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, moved: false, alt: e.altKey };
             canvas.setPointerCapture?.(e.pointerId);
         });
         this.on(canvas, 'pointermove', (e) => {
@@ -776,10 +1248,17 @@ export class View3D {
             if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < CLICK_SLOP_PX) return;
             const dx = e.clientX - drag.x;
             const dy = e.clientY - drag.y;
+            if (!drag.moved) {
+                // The press becomes a camera move: an orbit picks its pivot where the press was (Modeler).
+                const at = this.local({ clientX: drag.x0, clientY: drag.y0 });
+                if (drag.action === 'orbit') this.beginOrbit(at.x, at.y, drag.alt ?? false);
+                canvas.style.cursor = drag.action ? CAMERA_CURSORS[drag.action] ?? '' : '';
+            }
             drag.moved = true;
             drag.x = e.clientX;
             drag.y = e.clientY;
-            if (drag.action) this.grab(applyDrag(this.cam, drag.action, dx, dy, this.viewport));
+            if (drag.action === 'orbit' && this.pivot) this.grab(orbitAbout(this.cam, this.pivot, dx, dy, this.viewport.height));
+            else if (drag.action) this.grab(applyDrag(this.cam, drag.action, dx, dy, this.viewport));
         });
         const release = (e: PointerEvent): void => {
             if (e.pointerType === 'touch' && fingers.delete(e.pointerId)) {
@@ -789,6 +1268,7 @@ export class View3D {
             }
             if (!drag || e.pointerId !== drag.id) return;
             const click = !drag.moved && drag.button === 0 && !isSecondaryPress(0, e.ctrlKey, mac);
+            if (drag.moved) { this.endOrbit(); canvas.style.cursor = ''; }
             drag = null;
             if (click && e.type === 'pointerup') {
                 const { x, y } = this.local(e);
@@ -807,7 +1287,7 @@ export class View3D {
             lastMiddle = { at: e.timeStamp, x: e.clientX, y: e.clientY };
             if (prev && e.timeStamp - prev.at < DOUBLE_MS && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < DOUBLE_PX) {
                 lastMiddle = null;
-                this.grab(fitSphere(this.cam, this.center, this.radius, this.aspect));
+                this.grab(this.framed(this.cam));
             }
         });
         // A double-click on the model orbits about that point from then on.
@@ -839,8 +1319,12 @@ export class View3D {
 
         // The wheel: a mouse zooms about the cursor; a trackpad swipe orbits (Shift: pans); a pinch zooms.
         const stream = createWheelStream();
-        const wheelMode = this.opts.wheel ?? (isEmbedded() ? 'after-press' : 'always');
+        const wheelMode = this.opts.wheel ?? 'always';
+        const scrollZooms = this.opts.scrollZooms ?? this.opts.leftOrbits !== false;
         let armed = false;
+        let swipeTimer: ReturnType<typeof setTimeout> | 0 = 0;
+        let cursorTimer: ReturnType<typeof setTimeout> | undefined;
+        this.cleanup.push(() => { if (swipeTimer) clearTimeout(swipeTimer); clearTimeout(cursorTimer); });
         this.on(canvas, 'pointerdown', () => { armed = true; });
         this.on(canvas, 'pointerleave', () => { armed = false; });
         this.on(canvas, 'wheel', (e) => {
@@ -848,8 +1332,27 @@ export class View3D {
             if (wheelMode === 'after-press' && !armed && !e.ctrlKey) return;
             e.preventDefault();
             const { x, y } = this.local(e);
-            const source = classifyWheel(e, e.timeStamp || performance.now(), stream);
-            this.grab(applyWheel(this.cam, source, e, toNdc(x, y, this.viewport), this.viewport, this.gestures()));
+            const pinned = getPointingDevice();
+            let source = classifyWheel(e, e.timeStamp || performance.now(), stream, pinned);
+            // A view-only view does not guess: a scroll is a zoom, whatever sent it (scrollZooms).
+            if (scrollZooms && pinned === 'auto' && source === 'trackpad' && !e.shiftKey && !e.metaKey) source = 'mouse';
+            const action = resolveWheelAction(source, e, { flatView: this.opts.flatView ?? false });
+            if (action === 'orbit') {
+                // A trackpad swipe orbits about one pivot a stream, as a drag does (Modeler).
+                if (!swipeTimer) this.beginOrbit(x, y, false);
+                else clearTimeout(swipeTimer);
+                swipeTimer = setTimeout(() => { swipeTimer = 0; this.endOrbit(); }, STREAM_GAP_MS);
+                if (this.pivot) this.grab(orbitAbout(this.cam, this.pivot, -e.deltaX, -e.deltaY, this.viewport.height));
+                return;
+            }
+            if (swipeTimer) { clearTimeout(swipeTimer); swipeTimer = 0; this.endOrbit(); }
+            this.grab(applyWheel(this.cam, source, e, toNdc(x, y, this.viewport), this.viewport, this.gestures(), this.zoomScene()));
+            // Pan and zoom wear a system cursor for a moment (Modeler, DR-038), never over a drag's.
+            if (!drag) {
+                canvas.style.cursor = action === 'pan' ? CAMERA_CURSORS.pan : CAMERA_CURSORS.zoom;
+                clearTimeout(cursorTimer);
+                cursorTimer = setTimeout(() => { if (!drag) canvas.style.cursor = ''; }, WHEEL_CURSOR_LINGER_MS);
+            }
         }, { passive: false });
 
         if (typeof ResizeObserver !== 'undefined') {
@@ -885,4 +1388,71 @@ export class View3D {
         this.hovered = hit;
         this.opts.onHover?.(hit);
     }
+}
+
+/** A fat line (three-stdlib's Line2 / LineSegments2, or a mesh drawn with a line material): drawn as a mesh, but no surface. */
+function isLine(o: Mesh): boolean {
+    const m = o as Mesh & { isLine2?: boolean; isLineSegments2?: boolean };
+    if (m.isLine2 || m.isLineSegments2 || o instanceof LineSegments2) return true;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    return mats.some((mat) => (mat as { isLineMaterial?: boolean } | undefined)?.isLineMaterial === true || mat instanceof LineMaterial);
+}
+
+/** Whether `o` and every parent are visible (three's raycaster does not ask). */
+function shown(o: Object3D): boolean {
+    for (let p: Object3D | null = o; p; p = p.parent) if (!p.visible) return false;
+    return true;
+}
+
+/** Modeler's orbit pivot mark: a dot and a halo, CSS px radius. */
+const PIVOT_DOT_PX = 5;
+const PIVOT_HALO_PX = 11;
+const PIVOT_RENDER_ORDER = 1001;
+/** How long the wheel's cursor stays after the last event (Modeler). */
+const WHEEL_CURSOR_LINGER_MS = 450;
+/**
+ * The system cursor a camera move wears (Modeler, DR-038): pan is the closed
+ * hand, zoom the magnifier. Orbit has no system cursor; Modeler shows its
+ * badge, which 3D View does not draw.
+ */
+const CAMERA_CURSORS: Record<'pan' | 'zoom' | 'dolly', string> & Partial<Record<CameraAction, string>> = { pan: 'grabbing', zoom: 'zoom-in', dolly: 'zoom-in' };
+
+/**
+ * The world frame's opacity inside a Context: Modeler's α(1), the first step
+ * of its default context fade (contextFade.ts: alpha1 0.2).
+ */
+export const CONTEXT_RECEDE_OPACITY = 0.2;
+
+/** A rigid frame in the house's Z-up axes: an origin and three orthonormal axes. */
+export interface LocalFrame {
+    readonly origin: Vec3;
+    readonly x: Vec3;
+    readonly y: Vec3;
+    readonly z: Vec3;
+}
+
+/** A point from the house's axes into `f`'s. */
+function intoFrame(f: LocalFrame, p: Vec3): Vec3 {
+    const d = sub(p, f.origin);
+    return [dot(d, f.x), dot(d, f.y), dot(d, f.z)];
+}
+
+/** A direction from `f`'s axes into the house's. */
+function dirOutOf(f: LocalFrame, v: Vec3): Vec3 {
+    return [
+        f.x[0] * v[0] + f.y[0] * v[1] + f.z[0] * v[2],
+        f.x[1] * v[0] + f.y[1] * v[1] + f.z[1] * v[2],
+        f.x[2] * v[0] + f.y[2] * v[1] + f.z[2] * v[2],
+    ];
+}
+
+/** A camera from the house's axes into `f`'s. */
+function cameraIntoFrame(f: LocalFrame, c: OrbitCamera): OrbitCamera {
+    return { ...c, eye: intoFrame(f, c.eye), target: intoFrame(f, c.target), poleUp: [dot(c.poleUp, f.x), dot(c.poleUp, f.y), dot(c.poleUp, f.z)] };
+}
+
+/** A camera from `f`'s axes into the house's. */
+function cameraOutOf(f: LocalFrame, c: OrbitCamera): OrbitCamera {
+    const out = (p: Vec3): Vec3 => add(f.origin, dirOutOf(f, p));
+    return { ...c, eye: out(c.eye), target: out(c.target), poleUp: dirOutOf(f, c.poleUp) };
 }

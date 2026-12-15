@@ -112,6 +112,7 @@ export class PerVertexWidthLineMaterial extends LineMaterial {
     constructor(parameters?: ConstructorParameters<typeof LineMaterial>[0]) {
         super(parameters);
         this.vertexShader = patchVertexShader(this.vertexShader);
-        this.type = 'PerVertexWidthLineMaterial';
+        // Some three.js type packages declare `type` read-only; it is a plain field at run time.
+        (this as { type: string }).type = 'PerVertexWidthLineMaterial';
     }
 }

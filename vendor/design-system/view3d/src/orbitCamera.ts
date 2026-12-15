@@ -55,8 +55,17 @@ export const DEFAULT_FOV = 45;
 export const ZOOM_STEP = 0.95 ** 2;
 /** How close an orbit may come to the pole, radians from it. */
 export const POLE_MARGIN = 1e-3;
-/** How much room a fit leaves around the model's bounding sphere. */
-export const FIT_MARGIN = 1.05;
+/**
+ * How much room a fit leaves around the model's bounding sphere: Modeler's
+ * DEFAULT_FRAMING_PADDING (src/core/scene/cameraFraming.ts), picked by hand
+ * so a model fills 50 to 80% of the view.
+ */
+export const FIT_MARGIN = 1.15;
+/**
+ * Where an empty view stands, in meters from the origin: Modeler's
+ * DEFAULT_EMPTY_DISTANCE, the length of its boot eye (10, −10, 10).
+ */
+export const EMPTY_DISTANCE_M = 17.3;
 
 // --- Vector arithmetic on triples --------------------------------------------
 
@@ -181,8 +190,11 @@ export function clipPlanes(radius: number): { near: number; far: number } {
 
 /**
  * Orbit about the target as a drag of (`dx`, `dy`) CSS px would: a drag the
- * view's height is one full turn. Never crosses the pole. Leaving a straight
- * plan, the eye tips away from `poleUp`, so north stays up the screen.
+ * view's height is one full turn. The model follows the hand, as three.js's
+ * OrbitControls and Modeler's pivot orbit turn it: a drag right swings the
+ * eye to the left around the model, a drag down raises it. Never crosses the
+ * pole. Leaving a straight plan, the eye tips away from `poleUp`, so north
+ * stays up the screen.
  */
 export function orbitBy(cam: OrbitCamera, dx: number, dy: number, viewportHeight: number): OrbitCamera {
     if (viewportHeight <= 0) return cam;
@@ -194,7 +206,7 @@ export function orbitBy(cam: OrbitCamera, dx: number, dy: number, viewportHeight
     const azimuth = horizontal > 1e-9 * r ? Math.atan2(o[1], o[0]) : Math.atan2(-cam.poleUp[1] * Math.sign(o[2] || 1), -cam.poleUp[0] * Math.sign(o[2] || 1));
     const polar = Math.acos(Math.max(-1, Math.min(1, o[2] / r)));
     const turn = (2 * Math.PI) / viewportHeight;
-    const a = azimuth + turn * dx;
+    const a = azimuth - turn * dx;
     const p = Math.max(POLE_MARGIN, Math.min(Math.PI - POLE_MARGIN, polar - turn * dy));
     const offset: Vec3 = [r * Math.sin(p) * Math.cos(a), r * Math.sin(p) * Math.sin(a), r * Math.cos(p)];
     return { ...cam, eye: add(cam.target, offset) };
@@ -259,23 +271,93 @@ export function fitDistance(radius: number, fov: number, aspect: number, margin 
     return (margin * Math.max(radius, 1e-6)) / Math.sin(Math.min(halfV, halfH));
 }
 
+/** Target-to-eye direction for a fit: `from`, else where the eye is now, else Iso. */
+function fitDirection(cam: OrbitCamera, from?: Vec3): Vec3 {
+    const along = normalize(from ?? sub(cam.eye, cam.target));
+    return length(along) === 0 ? VIEW_PRESETS.iso.from : along;
+}
+
+/**
+ * The distance at which a parallel view's sphere of `radius` fills the
+ * narrower side: Modeler's orthographic fit, whose half-extent on the
+ * tighter axis is the padded radius. A parallel view's scale is its
+ * distance (`halfHeightAtTarget`), so the fit is a distance here too.
+ */
+export function parallelFitDistance(radius: number, fov: number, aspect: number, margin = FIT_MARGIN): number {
+    const halfHeight = margin * Math.max(radius, 1e-6) * Math.max(1, 1 / Math.max(aspect, 1e-9));
+    return halfHeight / Math.tan((fov * Math.PI) / 360);
+}
+
 /** Frame a bounding sphere, looking along `from` (target-to-eye) or from where the eye is now. */
 export function fitSphere(cam: OrbitCamera, center: Vec3, radius: number, aspect: number, from?: Vec3): OrbitCamera {
-    let along = normalize(from ?? sub(cam.eye, cam.target));
-    if (length(along) === 0) along = VIEW_PRESETS.iso.from;
-    const d = fitDistance(radius, cam.fov, aspect);
+    const along = fitDirection(cam, from);
+    const d = cam.projection === 'parallel' ? parallelFitDistance(radius, cam.fov, aspect) : fitDistance(radius, cam.fov, aspect);
     return { ...cam, target: center, eye: add(center, scale(along, d)) };
+}
+
+/** CSS px that an app's floating islands (header, rail, panel, footer) reach into the view from each edge. */
+export interface ViewInsets {
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
+    readonly left: number;
+}
+
+/**
+ * The part of a view its islands leave clear (HOUSE_STYLE §18, DR-037): its
+ * size, and its center's offset from the view's center (+y down). Insets
+ * that would leave nothing are ignored. Modeler's `clearRegionOf`.
+ */
+export function clearRegionOf(viewport: Viewport, insets?: ViewInsets | null): { width: number; height: number; offsetX: number; offsetY: number } {
+    const w = viewport.width > 0 ? viewport.width : 1;
+    const h = viewport.height > 0 ? viewport.height : 1;
+    const ok = (n: number) => Number.isFinite(n) && n >= 0;
+    if (!insets || ![insets.top, insets.right, insets.bottom, insets.left].every(ok)) return { width: w, height: h, offsetX: 0, offsetY: 0 };
+    const cw = w - insets.left - insets.right;
+    const ch = h - insets.top - insets.bottom;
+    if (cw < 1 || ch < 1) return { width: w, height: h, offsetX: 0, offsetY: 0 };
+    return { width: cw, height: ch, offsetX: (insets.left - insets.right) / 2, offsetY: (insets.top - insets.bottom) / 2 };
+}
+
+/**
+ * Frame a bounding sphere in the clear region of the view, as Modeler's
+ * zoom extents does: fitted to the region's size (perspective through the
+ * part of the field of view the region spans), then panned so the model's
+ * center sits at the region's center. Null `radius`: an empty view, which
+ * stands `emptyDistance` from `center`.
+ */
+export function fitInClearRegion(
+    cam: OrbitCamera, center: Vec3, radius: number | null, viewport: Viewport, insets?: ViewInsets | null,
+    opts: { from?: Vec3; emptyDistance?: number } = {},
+): OrbitCamera {
+    const region = clearRegionOf(viewport, insets);
+    const h = viewport.height > 0 ? viewport.height : 1;
+    const along = fitDirection(cam, opts.from);
+    const tanHalf = Math.tan((cam.fov * Math.PI) / 360);
+    let d: number;
+    if (radius === null) d = opts.emptyDistance ?? EMPTY_DISTANCE_M;
+    else if (cam.projection === 'parallel') {
+        d = (FIT_MARGIN * Math.max(radius, 1e-6) * h) / Math.min(region.width, region.height) / tanHalf;
+    } else {
+        const clearFov = (2 * Math.atan(tanHalf * (region.height / h)) * 180) / Math.PI;
+        d = fitDistance(radius, clearFov, region.width / region.height);
+    }
+    const framed: OrbitCamera = { ...cam, target: center, eye: add(center, scale(along, d)) };
+    return region.offsetX || region.offsetY ? panBy(framed, region.offsetX, region.offsetY, h) : framed;
 }
 
 /** Look from a preset at the model's bounding sphere. A preset other than Iso is parallel. */
 export function viewPreset(cam: OrbitCamera, name: ViewPresetName, center: Vec3, radius: number, aspect: number): OrbitCamera {
     const preset = VIEW_PRESETS[name];
-    const framed = fitSphere({ ...cam, poleUp: preset.up }, center, radius, aspect, preset.from);
-    return withProjection(framed, name === 'iso' ? cam.projection : 'parallel');
+    const turned = withProjection({ ...cam, poleUp: preset.up }, name === 'iso' ? cam.projection : 'parallel');
+    return fitSphere(turned, center, radius, aspect, preset.from);
 }
 
-/** A camera on the Iso direction, framing a sphere. */
-export function initialCamera(center: Vec3, radius: number, aspect: number, fov = DEFAULT_FOV): OrbitCamera {
-    const base: OrbitCamera = { eye: [0, 0, 0], target: center, fov, projection: 'perspective', poleUp: [0, 1, 0] };
+/**
+ * A camera on the Iso direction, framing a sphere: parallel by default, as
+ * Modeler starts a new person (an app may ask for perspective).
+ */
+export function initialCamera(center: Vec3, radius: number, aspect: number, fov = DEFAULT_FOV, projection: Projection = 'parallel'): OrbitCamera {
+    const base: OrbitCamera = { eye: [0, 0, 0], target: center, fov, projection, poleUp: [0, 1, 0] };
     return fitSphere(base, center, radius, aspect, VIEW_PRESETS.iso.from);
 }

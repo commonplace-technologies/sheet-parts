@@ -26,7 +26,7 @@
  */
 import {
     CanvasTexture, CircleGeometry, DoubleSide, Group, Matrix4, Mesh, MeshBasicMaterial, PlaneGeometry, Vector3,
-    type Camera, type Color,
+    type Color, type Quaternion,
 } from 'three';
 import { LineMaterial, LineSegments2, LineSegmentsGeometry } from 'three-stdlib';
 import { penMmToCssPx, TECHNICAL } from '../../render/src/displayStyles';
@@ -107,6 +107,9 @@ export interface GroundBarLayout {
     readonly key: string;
 }
 
+/** How long the camera must rest before the scale bar lays out again, ms (Modeler's GROUND_SCALE_BAR_SETTLE_MS). */
+export const SCALE_BAR_SETTLE_MS = 150;
+
 /** The metric unit a model's scale bar is lettered in, by how long a world unit is. */
 export function scaleBarUnitFor(metersPerUnit: number): 'mm' | 'cm' | 'm' {
     return metersPerUnit < 0.005 ? 'mm' : metersPerUnit < 0.5 ? 'cm' : 'm';
@@ -117,7 +120,7 @@ export function scaleBarUnitFor(metersPerUnit: number): 'mm' | 'cm' | 'm' {
  * model is in meters; 0.001: millimeters); the bar is lettered in the
  * model's unit until a length is better read in another.
  */
-export function groundBarLayout(cam: OrbitCamera, viewport: Viewport, metersPerUnit = 1): GroundBarLayout | null {
+export function groundBarLayout(cam: OrbitCamera, viewport: Viewport, metersPerUnit = 1, units: 'metric' | 'imperial' = 'metric'): GroundBarLayout | null {
     const { forward } = basis(cam);
     const toGround = cam.projection === 'parallel' ? -forward[2] : norm(sub(cam.eye, [0, 0, 0]))?.[2] ?? 0;
     if (toGround < SCALE_BAR_GRAZING_COS) return null;
@@ -137,12 +140,12 @@ export function groundBarLayout(cam: OrbitCamera, viewport: Viewport, metersPerU
     // room for its unit, is in view.
     const mpu = metersPerUnit > 0 ? metersPerUnit : 1;
     const docUnit = scaleBarUnitFor(mpu);
-    let reading = scaleBarReading(pxPerX / mpu, 'metric', docUnit);
+    let reading = scaleBarReading(pxPerX / mpu, units, docUnit);
     for (let k = 1; reading && k <= 8; k *= 2) {
         const end = project(cam, [anchor[0] + reading.worldLength / mpu, anchor[1], 0], viewport);
         const room = 3 * SCALE_BAR_TEXT_PX;
         if (end.depth > 0 && end.x > room && end.x < viewport.width - room && end.y > room && end.y < viewport.height - room) break;
-        reading = scaleBarReading((pxPerX * 2 * k) / mpu, 'metric', docUnit);
+        reading = scaleBarReading((pxPerX * 2 * k) / mpu, units, docUnit);
     }
     if (!reading) return null;
     const meters = reading.worldLength;
@@ -150,8 +153,8 @@ export function groundBarLayout(cam: OrbitCamera, viewport: Viewport, metersPerU
     const unit = reading.unitTag || docUnit;
     const labels = [
         { at: 0, text: '0' },
-        { at: L / 2, text: scaleBarLetter(meters / 2, reading, 'metric') },
-        { at: L, text: `${scaleBarLetter(meters, reading, 'metric')} ${unit}` },
+        { at: L / 2, text: scaleBarLetter(meters / 2, reading, units) },
+        { at: L, text: `${scaleBarLetter(meters, reading, units)} ${unit}` },
     ];
     return {
         anchor,
@@ -234,15 +237,25 @@ export class WorldFrame {
     private readonly textCache = new Map<string, { texture: CanvasTexture; aspect: number }>();
     private labelMaterials: MeshBasicMaterial[] = [];
     private barKey = '';
+    private axesShown = true;
+    private barShown = true;
     private font = houseFont();
     private reach = 10;
 
     /** How long a world unit is, in meters, for the scale bar's lettering. */
     private readonly metersPerUnit: number;
 
-    /** `metersPerUnit`: how long a world unit is (1: meters). */
-    constructor(metersPerUnit = 1) {
+    private readonly units: 'metric' | 'imperial';
+    /** The camera and view the bar was last laid out for, and when they last changed (Modeler's cameraSettle). */
+    private settleSnapshot = '';
+    private lastChangeMs = -Infinity;
+    private settleOwed = false;
+    private barLaidOut = false;
+
+    /** `metersPerUnit`: how long a world unit is (1: meters). `units`: the scale bar's lettering. */
+    constructor(metersPerUnit = 1, units: 'metric' | 'imperial' = 'metric') {
         this.metersPerUnit = metersPerUnit;
+        this.units = units;
         for (let i = 0; i < 3; i++) {
             const pos = new LineSegments2(new LineSegmentsGeometry(), this.rayInk[i]);
             const neg = new LineSegments2(new LineSegmentsGeometry(), this.rayDash[i]);
@@ -286,15 +299,47 @@ export class WorldFrame {
         this.barKey = '';
     }
 
+    /**
+     * The axes' and origin's opacity (default 1). Modeler draws the world
+     * axes at the first fade step inside a Context, so the Context's own axes
+     * read as the frame in force (ADR-099 D3). The scale bar keeps full ink.
+     */
+    setOpacity(opacity: number): void {
+        const a = Math.max(0, Math.min(1, opacity));
+        for (const m of [...this.rayInk, ...this.rayDash, ...this.letterMaterials]) m.opacity = a;
+        const dot = this.dot.material as MeshBasicMaterial;
+        dot.transparent = a < 1;
+        dot.opacity = a;
+    }
+
+    /** Show or hide the lettered axes with the origin, and the ground scale bar. */
+    setParts(parts: { axes?: boolean; scaleBar?: boolean }): void {
+        if (parts.axes !== undefined) this.axesShown = parts.axes;
+        if (parts.scaleBar !== undefined) { this.barShown = parts.scaleBar; this.barLaidOut = false; }
+        for (const o of [...this.positive, ...this.negative, ...this.letters, this.dot]) o.visible = this.axesShown;
+    }
+
     setResolution(width: number, height: number): void {
         for (const m of [...this.rayInk, ...this.rayDash, this.barOutline]) m.resolution.set(width, height);
     }
 
-    /** Place everything for `cam` (call before each render). */
-    update(cam: OrbitCamera, three: Camera, viewport: Viewport): void {
+    /** Whether the lettered axes are shown (the grid leaves their lines to them). */
+    get showsAxes(): boolean {
+        return this.axesShown;
+    }
+
+    /**
+     * Lay the frame out for `cam` (call before each render; `facing` is the
+     * three camera's orientation in the frame's own Z-up space, which the
+     * origin dot turns to face). The scale bar holds still while the camera
+     * moves and lays out once it has rested {@link SCALE_BAR_SETTLE_MS}
+     * (Modeler's cameraSettle). Returns the ms after which the caller should
+     * draw again for that layout, or null when none is owed.
+     */
+    update(cam: OrbitCamera, facing: Quaternion, viewport: Viewport, nowMs = 0): number | null {
         const wpp = worldPerPixelAtOrigin(cam, viewport.height);
         this.group.visible = wpp > 0;
-        if (!(wpp > 0)) return;
+        if (!(wpp > 0)) return null;
         const { right: sRight, up: sUp } = basis(cam);
         for (let i = 0; i < 3; i++) {
             const a = DIRS[i];
@@ -317,13 +362,37 @@ export class WorldFrame {
             this.letters[i].matrixWorldNeedsUpdate = true;
         }
         this.dot.scale.setScalar(AXIS_DOT_PX * wpp);
-        this.dot.quaternion.copy(three.quaternion);
-        this.updateBar(cam, viewport);
+        this.dot.quaternion.copy(facing);
+        return this.settleBar(cam, viewport, nowMs);
+    }
+
+    /** Modeler's cameraSettle rules: lay out at once the first time; hold while moving; lay out once on rest. */
+    private settleBar(cam: OrbitCamera, viewport: Viewport, nowMs: number): number | null {
+        const snapshot = [...cam.eye, ...cam.target, cam.fov, cam.projection, viewport.width, viewport.height].join(',');
+        if (snapshot !== this.settleSnapshot) {
+            this.settleSnapshot = snapshot;
+            this.lastChangeMs = nowMs;
+            this.settleOwed = true;
+        }
+        if (!this.barLaidOut) {
+            this.barLaidOut = true;
+            this.settleOwed = false;
+            this.lastChangeMs = -Infinity;
+            this.updateBar(cam, viewport);
+            return null;
+        }
+        const since = nowMs - this.lastChangeMs;
+        if (since < SCALE_BAR_SETTLE_MS) return SCALE_BAR_SETTLE_MS - since;
+        if (this.settleOwed) {
+            this.settleOwed = false;
+            this.updateBar(cam, viewport);
+        }
+        return null;
     }
 
     private updateBar(cam: OrbitCamera, viewport: Viewport): void {
-        const layout = groundBarLayout(cam, viewport, this.metersPerUnit);
-        this.bar.visible = layout !== null;
+        const layout = groundBarLayout(cam, viewport, this.metersPerUnit, this.units);
+        this.bar.visible = layout !== null && this.barShown;
         if (!layout || layout.key === this.barKey) return;
         this.barKey = layout.key;
         for (const child of [...this.bar.children]) {
