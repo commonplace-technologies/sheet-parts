@@ -128,8 +128,25 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .elapsed { color: var(--text-light); font-variant-numeric: tabular-nums; padding-right: var(--space-sm); }
 .status { overflow: hidden; text-overflow: ellipsis; }
 
-/* The kernel call log: newest last, scrolled to the end as calls come in. */
-.calls-wrap { max-height: 240px; overflow: auto; }
-.calls-table { font-size: 11px; font-variant-numeric: tabular-nums; }
-.calls-table td, .calls-table th { padding: 1px var(--space-sm) 1px 0; white-space: nowrap; }
-.calls-table tr[data-fail] td { color: var(--danger); }
+/* The run log: under the view, opened from the status bar; it keeps every run for review. */
+.status-open { display: flex; align-items: center; gap: var(--space-xs); min-width: 0; height: 100%; padding: 0 0 0 var(--space-sm); border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.status-open .status { padding-left: 0; }
+.status-open:hover .status, .status-open:hover .status-caret { color: var(--text-color); }
+.status-caret { color: var(--text-light); font-size: 10px; }
+.status-open[aria-expanded="true"] .status-caret { transform: rotate(180deg); }
+.log-drawer { flex: 0 0 min(40vh, 360px); min-height: 0; display: flex; flex-direction: column; border-top: var(--rule-hair) solid var(--border-color); background: var(--bg-color); }
+.log-head { display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-xs) var(--space-sm); border-bottom: var(--rule-hair) solid var(--border-color); }
+.log-head .house-panel-title { margin: 0; }
+.log-head .house-field-hint { margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log-actions { display: flex; align-items: center; gap: var(--space-xs); }
+.log-scroll { flex: 1; min-height: 0; overflow: auto; padding: var(--space-xxs) var(--space-sm); }
+.log-list { list-style: none; margin: 0; padding: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+.log-list li { display: flex; gap: var(--space-sm); padding: 1px 0; }
+.log-time { flex: 0 0 5.5em; text-align: right; color: var(--text-light); }
+.log-text { min-width: 0; overflow-wrap: anywhere; }
+.log-run { margin-top: var(--space-sm); font-weight: 700; border-top: var(--rule-hair) solid var(--border-color); padding-top: var(--space-xxs) !important; }
+.log-list li:first-child.log-run { margin-top: 0; border-top: 0; }
+.log-kernel { color: var(--text-light); padding-left: 1.5em !important; font-size: 11px; }
+.log-result .log-text { font-weight: 700; }
+.log-error, .log-list li[data-fail] { color: var(--danger); }
+.log-drawer[data-hide-kernel] .log-kernel { display: none; }

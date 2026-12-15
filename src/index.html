@@ -124,22 +124,28 @@
               <button id="export-book" type="button" class="house-button house-button--compact" title="A PDF to build from: the model with its part numbers, one step per part in gluing order, and a map of each sheet.">Assembly book (PDF)</button>
             </div>
           </section>
-          <section class="house-panel-section">
-            <div class="house-panel-section-header"><span class="house-panel-title">Kernel calls</span></div>
-            <div class="house-panel-section-body">
-              <p class="house-field-hint" id="calls-summary">Every call this run makes into the Commonplace kernel, as it makes it.</p>
-              <div class="house-table-wrap calls-wrap" id="calls-wrap"><table class="house-table calls-table"><thead><tr><th>Part</th><th>Call</th><th class="house-num">ms</th><th>Result</th></tr></thead><tbody id="calls-body"></tbody></table></div>
-            </div>
-          </section>
           <p class="house-field-hint credit">After Paul Haeberli's Lamina (2004).</p>
         </div>
       </aside>
     </div>
+    <section class="log-drawer" id="log" aria-label="Run log" hidden>
+      <div class="log-head">
+        <span class="house-panel-title">Log</span>
+        <span class="house-field-hint">Each run's stages and how long they took, its result, and every call it made into the Commonplace kernel.</span>
+        <span class="log-actions">
+          <label class="house-checkbox house-checkbox--compact"><input type="checkbox" id="log-kernel" checked><span class="house-checkbox-box"></span><span>Kernel calls</span></label>
+          <button type="button" class="house-button house-button--compact" id="log-save" title="The whole log as a text file">Save</button>
+          <button type="button" class="house-button house-button--compact" id="log-clear">Clear</button>
+          <button type="button" class="house-button house-button--compact" id="log-close" title="Close the log (the status bar opens it again)">Close</button>
+        </span>
+      </div>
+      <div class="log-scroll" id="log-scroll"><ol class="log-list" id="log-list"></ol></div>
+    </section>
     <footer class="house-status-bar">
       <div class="house-status-bar-toggles" role="group" aria-label="Display">
         <button type="button" class="house-status-toggle" id="projection" aria-pressed="false" title="Parallel projection">Parallel</button>
       </div>
-      <div class="house-status-bar-main"><span id="status" class="status" role="status" aria-live="polite"></span><span id="elapsed" class="elapsed" hidden></span><button type="button" class="house-status-toggle" id="cancel" hidden title="Stop this run (Esc)">Cancel</button></div>
+      <div class="house-status-bar-main"><button type="button" class="status-open" id="log-open" aria-expanded="false" aria-controls="log" title="Open the run log"><span class="status-caret" aria-hidden="true">▴</span><span id="status" class="status" role="status" aria-live="polite"></span></button><span id="elapsed" class="elapsed" hidden></span><button type="button" class="house-status-toggle" id="cancel" hidden title="Stop this run (Esc)">Cancel</button></div>
       <div class="progress" id="progress" hidden><div class="progress-fill" id="progress-fill"></div></div>
       <div class="house-status-bar-readouts">
         <span class="house-status-field"><span class="house-cell-label">Parts</span><span class="house-status-field-value" id="ro-parts">–</span></span>

@@ -10,6 +10,7 @@ import { View, type ViewName } from './view/view';
 import { builtDrawing, inkOnly, meshPreview, modelDrawing, partColor, partsDrawing, tinted } from './draw';
 import type { KernelCall, Progress } from './core/progress';
 import type { MeshDrawing } from './view/protocol';
+import { RunLog, callsSummary } from './runLog';
 import type { KernelPartInfo } from './core/kernelParts';
 import { sheetSvg } from './core/export';
 import { bounds, yUpToZUp, type TriMesh } from './core/mesh';
@@ -164,14 +165,30 @@ function params(): Params {
 let timer = 0;
 function schedule(): void {
     clearTimeout(timer);
-    say('Working…');
+    say('Working…', false, false);
     timer = window.setTimeout(compute, 30);
 }
 
-function say(text: string, error = false): void {
+/** The status line; `log`: also a line in the run log (errors always are). */
+function say(text: string, error = false, log: 'note' | 'result' | false = 'note'): void {
     status.textContent = text;
     if (error) status.dataset.state = 'error'; else delete status.dataset.state;
+    if (error) runLog.note(text, 'error'); else if (log) runLog.note(text, log);
 }
+
+// The run log opens from the status bar and keeps every run (`runLog.ts`).
+const logDrawer = $('log');
+const runLog = new RunLog($<HTMLOListElement>('log-list'), $('log-scroll'));
+function setLogOpen(open: boolean): void {
+    logDrawer.hidden = !open;
+    $('log-open').setAttribute('aria-expanded', String(open));
+    if (open) { const sc = $('log-scroll'); sc.scrollTop = sc.scrollHeight; }
+}
+$('log-open').addEventListener('click', () => setLogOpen(logDrawer.hidden));
+$('log-close').addEventListener('click', () => setLogOpen(false));
+$('log-clear').addEventListener('click', () => runLog.clear());
+$<HTMLInputElement>('log-kernel').addEventListener('change', (e) => { logDrawer.toggleAttribute('data-hide-kernel', !(e.target as HTMLInputElement).checked); });
+$('log-save').addEventListener('click', () => download(`${baseName()}-log.txt`, runLog.text(), 'text/plain'));
 
 const mm = (x: number): string => (x >= 100 ? x.toFixed(0) : x.toFixed(1));
 
@@ -188,12 +205,14 @@ function newWorker(): Worker {
     w.onmessage = (e: MessageEvent<{ id: number; result?: Result; error?: string; kernel?: (KernelPartInfo | undefined)[]; kernelMs?: number; kernelError?: string; progress?: Progress; log?: KernelCall[] }>) => {
         if (e.data.id !== request || !mesh) return;
         if (e.data.progress || e.data.log) { onLive(e.data.progress, e.data.log ?? []); return; }
-        if (e.data.kernel || e.data.kernelError) { busy = false; running(false); showKernel(e.data.kernel, e.data.kernelMs ?? 0, e.data.kernelError); return; }
-        if (!e.data.result || e.data.result.parts.every((q) => !q.surface)) { busy = false; running(false); }
-        if (e.data.error) { say(e.data.error, true); return; }
+        if (e.data.kernel || e.data.kernelError) { busy = false; running(false); showKernel(e.data.kernel, e.data.kernelMs ?? 0, e.data.kernelError); endRun(); return; }
+        const last = !e.data.result || e.data.result.parts.every((q) => !q.surface);
+        if (last) { busy = false; running(false); }
+        if (e.data.error) { say(e.data.error, true); endRun(); return; }
         showResult(e.data.result!, params());
+        if (last) endRun();
     };
-    w.onerror = (e) => { busy = false; running(false); say(e.message || 'The computation failed.', true); };
+    w.onerror = (e) => { busy = false; running(false); say(e.message || 'The computation failed.', true); endRun(); };
     return w;
 }
 function compute(): void {
@@ -202,10 +221,10 @@ function compute(): void {
     worker ??= newWorker();
     busy = true;
     live = { stage: '', started: performance.now(), built: [], calls: [], tint: undefined };
-    $('calls-body').replaceChildren();
-    renderCallsSummary();
+    const p = params();
+    runLog.run(`${meshName}, ${p.method === 'fitted' ? 'fitted' : 'triangulated'} parts, ${mesh.tri.length / 3} triangles`);
     running(true);
-    worker.postMessage({ id: ++request, mesh: { pos: mesh.pos, tri: mesh.tri }, params: params() });
+    worker.postMessage({ id: ++request, mesh: { pos: mesh.pos, tri: mesh.tri }, params: p });
 }
 
 /**
@@ -227,11 +246,17 @@ function tick(): void {
 }
 function onLive(p: Progress | undefined, calls: KernelCall[]): void {
     if (!live) return;
-    if (calls.length) { live.calls.push(...calls); appendCalls(calls); }
-    if (!p) return;
+    if (!p) { if (calls.length) { live.calls.push(...calls); runLog.calls(calls); } return; }
     live.stage = p.stage; live.done = p.done; live.total = p.total;
     const n = p.detail ? `: ${p.detail}` : p.total ? ` (${Math.min(p.total, (p.done ?? 0) + (p.part ? 0 : 1))} of ${p.total})` : '';
-    say(`${p.stage}${n}…`);
+    say(`${p.stage}${n}…`, false, false);
+    // The calls a message carries were made before its stage step.
+    if (calls.length) { live.calls.push(...calls); runLog.calls(calls); }
+    runLog.stage(p.stage, p.at ?? 0, p.detail, p.total);
+    if (p.part) {
+        const k = p.part.info;
+        runLog.note(`Part ${p.part.index + 1}: ${k.exact ? 'exact' : k.reason ? `not built: ${k.reason}` : `strain ${k.strain.toExponential(1)}`}${k.ms !== undefined ? `, ${k.ms.toFixed(0)} ms in the kernel` : ''}`, 'note', p.at);
+    }
     const bar = $('progress');
     if (p.total) { delete bar.dataset.indeterminate; $('progress-fill').style.width = `${(100 * (p.done ?? 0)) / p.total}%`; }
     else { bar.dataset.indeterminate = 'true'; $('progress-fill').style.width = ''; }
@@ -266,41 +291,19 @@ function appendLiveRow(i: number, k: KernelPartInfo): void {
     }
     $('parts-body').append(tr);
 }
-const CALLS_SHOWN = 2000;
-function appendCalls(calls: KernelCall[]): void {
-    const wrap = $('calls-wrap');
-    const atEnd = wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 4;
-    $('calls-body').append(...calls.map((c) => {
-        const tr = document.createElement('tr');
-        if (!c.ok) tr.dataset.fail = 'true';
-        for (const [j, t] of [c.part === undefined ? '' : String(c.part + 1), c.call, c.ms < 10 ? c.ms.toFixed(1) : c.ms.toFixed(0), c.result].entries()) {
-            const td = document.createElement('td');
-            td.textContent = t;
-            if (j === 2) td.className = 'house-num';
-            tr.append(td);
-        }
-        return tr;
-    }));
-    // The table keeps the latest calls; the summary counts them all.
-    const body = $('calls-body');
-    while (body.children.length > CALLS_SHOWN) body.firstElementChild!.remove();
-    if (atEnd) wrap.scrollTop = wrap.scrollHeight;
-    renderCallsSummary();
-}
-function renderCallsSummary(): void {
-    const calls = live?.calls ?? [];
-    if (!calls.length) { $('calls-summary').textContent = 'Every call this run makes into the Commonplace kernel, as it makes it.'; return; }
-    const by = new Map<string, { n: number; ms: number }>();
-    let ms = 0, failed = 0;
-    for (const c of calls) { const b = by.get(c.call) ?? { n: 0, ms: 0 }; b.n++; b.ms += c.ms; by.set(c.call, b); ms += c.ms; if (!c.ok) failed++; }
-    $('calls-summary').textContent = `${calls.length} call${calls.length === 1 ? '' : 's'}, ${(ms / 1000).toFixed(2)} s in the kernel${failed ? `, ${failed} refused` : ''}: ${[...by].map(([k, b]) => `${k} ×${b.n} (${(b.ms / 1000).toFixed(2)} s)`).join(', ')}.${calls.length > CALLS_SHOWN ? ` The last ${CALLS_SHOWN} are listed.` : ''}`;
+/** The run has ended (its result, its kernel builds, an error or Cancel): the run log closes its stage and sums up its kernel calls. */
+function endRun(): void {
+    runLog.endStage();
+    const sum = callsSummary(live?.calls ?? []);
+    if (sum) runLog.note(sum);
 }
 /** Stop the run: the worker goes, and the view keeps what it has. */
 function cancel(): void {
     if (!busy || !worker) return;
     worker.terminate(); worker = null; busy = false; ++request;
     running(false);
-    say(result ? 'Stopped: the parts shown are from before the change.' : 'Stopped.');
+    say(result ? 'Stopped: the parts shown are from before the change.' : 'Stopped.', false, 'result');
+    endRun();
 }
 $('cancel').addEventListener('click', cancel);
 function showResult(r: Result, _p: Params): void {
@@ -314,7 +317,7 @@ function showResult(r: Result, _p: Params): void {
         const leftOff = r.parts.filter((q) => q.leftOff).length;
         const mirrored = r.mirror ? (r.mirror.used ? `mirrored (the halves differ by ${r.mirror.p95.toFixed(1)} mm at most, 95% of the surface)` : `not mirrored: the halves differ by ${r.mirror.p95.toFixed(1)} mm`) : '';
         const notes = [mirrored, problems ? `${problems} need attention` : '', leftOff ? `${leftOff} narrower than the gap left off` : '', oversize ? `${oversize} larger than the sheet` : ''].filter(Boolean).join('; ');
-        say(`${meshName}: ${r.drawn.length} parts on ${r.sheets.count} sheet${r.sheets.count === 1 ? '' : 's'} in ${r.timeMs.toFixed(0)} ms${notes ? `; ${notes}` : ''}`, problems > 0);
+        say(`${meshName}: ${r.drawn.length} parts on ${r.sheets.count} sheet${r.sheets.count === 1 ? '' : 's'} in ${r.timeMs.toFixed(0)} ms${notes ? `; ${notes}` : ''}`, problems > 0, 'result');
         $('ro-parts').textContent = String(r.drawn.length);
         $('ro-sheets').textContent = String(r.sheets.count);
         $('ro-gap').textContent = `${mm(Math.max(0, ...r.parts.map((q) => q.deviation)))} mm`;
@@ -337,13 +340,14 @@ function showResult(r: Result, _p: Params): void {
 function showKernel(kernel: (KernelPartInfo | undefined)[] | undefined, ms: number, error?: string): void {
     const r = result;
     if (!r) return;
-    if (error || !kernel) { kernelLine = `The kernel did not run: ${error}`; renderKernelLine(); return; }
+    if (error || !kernel) { kernelLine = `The kernel did not run: ${error}`; renderKernelLine(); runLog.note(kernelLine, 'error'); return; }
     kernel.forEach((k, i) => { if (r.parts[i]) r.parts[i].kernel = k; });
     const tried = kernel.filter(Boolean) as KernelPartInfo[];
     const exact = tried.filter((k) => k.exact).length;
     const cut = tried.filter((k) => k.cut).length;
     kernelLine = `${exact} of ${tried.length} parts built as exact kernel faces; ${cut} cut from the kernel's flat, ${(ms / 1000).toFixed(1)} s`;
     renderKernelLine();
+    runLog.note(kernelLine, 'result');
     renderTable(r);
     if (show === 'parts') render();
 }

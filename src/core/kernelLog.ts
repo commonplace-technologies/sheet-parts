@@ -15,10 +15,10 @@ export function logged<T>(name: string, call: () => T, result: (r: T) => [boolea
     try {
         const r = call();
         const [ok, text] = result(r);
-        kernelLog.sink({ call: name, part: kernelLog.part, ms: performance.now() - t0, ok, result: text });
+        kernelLog.sink({ call: name, part: kernelLog.part, ms: performance.now() - t0, at: t0, ok, result: text });
         return r;
     } catch (e) {
-        kernelLog.sink({ call: name, part: kernelLog.part, ms: performance.now() - t0, ok: false, result: `threw: ${(e as Error).message}` });
+        kernelLog.sink({ call: name, part: kernelLog.part, ms: performance.now() - t0, at: t0, ok: false, result: `threw: ${(e as Error).message}` });
         throw e;
     }
 }

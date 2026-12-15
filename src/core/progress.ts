@@ -13,6 +13,8 @@ export interface Progress {
     total?: number;
     /** What the stage is at, in words, shown in place of `done` of `total` ("412 charts from 2961 seeds"). */
     detail?: string;
+    /** When, ms since the run began (the worker's clock; the worker sets it). */
+    at?: number;
     /** The input mesh's triangles tinted by their region: a categorical color index per triangle. */
     tint?: Uint8Array;
     /** A part the kernel has just built: its index among the parts (as the table numbers them, from 0), and what it made. */
@@ -28,6 +30,8 @@ export interface KernelCall {
     /** The part it was for (from 0, as the table numbers them), when it was for one. */
     part?: number;
     ms: number;
+    /** When it began: the worker's `performance.now()`, then ms since the run began once the worker passes it on. */
+    at?: number;
     ok: boolean;
     /** What it gave back, in a few words. */
     result: string;
