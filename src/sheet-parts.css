@@ -90,6 +90,8 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .float-bottom { top: auto; bottom: var(--frame-float); }
 .float-end { right: var(--frame-float); }
 .float-row .house-segmented { border: 0; }
+.view-tools { gap: var(--space-xxs); padding: 0 var(--space-xxs); }
+.view-tools .house-status-toggle { color: var(--text-color); }
 
 /* Sheets: paper on the field, one under another. */
 /* Room at the bottom for the Show control, which floats there. */
