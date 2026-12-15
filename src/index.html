@@ -131,9 +131,10 @@
     <section class="log-drawer" id="log" aria-label="Run log" hidden>
       <div class="log-head">
         <span class="house-panel-title">Log</span>
-        <span class="house-field-hint">Each run's stages and how long they took, its result, and every call it made into the Commonplace kernel.</span>
+        <span class="house-field-hint">Each run's stages with their total time; open a stage for its kernel calls and parts, each with its own time.</span>
         <span class="log-actions">
           <label class="house-checkbox house-checkbox--compact"><input type="checkbox" id="log-kernel" checked><span class="house-checkbox-box"></span><span>Kernel calls</span></label>
+          <button type="button" class="house-button house-button--compact" id="log-fold" title="Open every run and stage to its calls, or fold them all">Unfold all</button>
           <button type="button" class="house-button house-button--compact" id="log-save" title="The whole log as a text file">Save</button>
           <button type="button" class="house-button house-button--compact" id="log-clear">Clear</button>
           <button type="button" class="house-button house-button--compact" id="log-close" title="Close the log (the status bar opens it again)">Close</button>

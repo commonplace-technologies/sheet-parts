@@ -140,13 +140,25 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .log-head .house-field-hint { margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .log-actions { display: flex; align-items: center; gap: var(--space-xs); }
 .log-scroll { flex: 1; min-height: 0; overflow: auto; padding: var(--space-xxs) var(--space-sm); }
-.log-list { list-style: none; margin: 0; padding: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
-.log-list li { display: flex; gap: var(--space-sm); padding: 1px 0; }
-.log-time { flex: 0 0 5.5em; text-align: right; color: var(--text-light); }
+.log-list, .log-body { list-style: none; margin: 0; padding: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+.log-list li { padding: 1px 0; }
+.log-list li:not(:has(> details)), .log-list summary { display: flex; gap: var(--space-sm); }
+.log-time { flex: 0 0 4.5em; text-align: right; color: var(--text-light); }
 .log-text { min-width: 0; overflow-wrap: anywhere; }
-.log-run { margin-top: var(--space-sm); font-weight: 700; border-top: var(--rule-hair) solid var(--border-color); padding-top: var(--space-xxs) !important; }
-.log-list li:first-child.log-run { margin-top: 0; border-top: 0; }
-.log-kernel { color: var(--text-light); padding-left: 1.5em !important; font-size: 11px; }
+/* A fold: its caret before the time; a stage with nothing inside shows none. */
+.log-list summary { cursor: pointer; list-style: none; }
+.log-list summary::-webkit-details-marker { display: none; }
+.log-list summary::before { content: "\25B8"; flex: 0 0 1em; color: var(--text-light); font-size: 10px; line-height: 16px; }
+.log-list details[open] > summary::before { content: "\25BE"; }
+.log-list li:not(:has(> details))::before { content: ""; flex: 0 0 1em; }
+.log-empty > details > summary { cursor: default; }
+.log-empty > details > summary::before { visibility: hidden; }
+.log-body { padding-left: 1.5em; }
+.log-run { margin-top: var(--space-sm); border-top: var(--rule-hair) solid var(--border-color); padding-top: var(--space-xxs) !important; }
+.log-run > details > summary { font-weight: 700; }
+.log-list > li:first-child.log-run { margin-top: 0; border-top: 0; }
+.log-kernel, .log-dropped { color: var(--text-light); font-size: 11px; }
+.log-dropped { padding-left: calc(1em + 4.5em + 2 * var(--space-sm)) !important; font-style: italic; }
 .log-result .log-text { font-weight: 700; }
 .log-error, .log-list li[data-fail] { color: var(--danger); }
 .log-drawer[data-hide-kernel] .log-kernel { display: none; }

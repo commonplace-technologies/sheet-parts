@@ -187,6 +187,12 @@ function setLogOpen(open: boolean): void {
 $('log-open').addEventListener('click', () => setLogOpen(logDrawer.hidden));
 $('log-close').addEventListener('click', () => setLogOpen(false));
 $('log-clear').addEventListener('click', () => runLog.clear());
+let unfolded = false;
+$('log-fold').addEventListener('click', () => {
+    unfolded = !unfolded;
+    runLog.foldAll(unfolded);
+    $('log-fold').textContent = unfolded ? 'Fold all' : 'Unfold all';
+});
 $<HTMLInputElement>('log-kernel').addEventListener('change', (e) => { logDrawer.toggleAttribute('data-hide-kernel', !(e.target as HTMLInputElement).checked); });
 $('log-save').addEventListener('click', () => download(`${baseName()}-log.txt`, runLog.text(), 'text/plain'));
 
@@ -255,7 +261,7 @@ function onLive(p: Progress | undefined, calls: KernelCall[]): void {
     runLog.stage(p.stage, p.at ?? 0, p.detail, p.total);
     if (p.part) {
         const k = p.part.info;
-        runLog.note(`Part ${p.part.index + 1}: ${k.exact ? 'exact' : k.reason ? `not built: ${k.reason}` : `strain ${k.strain.toExponential(1)}`}${k.ms !== undefined ? `, ${k.ms.toFixed(0)} ms in the kernel` : ''}`, 'note', p.at);
+        runLog.part(p.part.index, `Part ${p.part.index + 1}: ${k.exact ? 'exact' : k.reason ? `not built: ${k.reason}` : `strain ${k.strain.toExponential(1)}`}${k.ms !== undefined ? `, ${k.ms.toFixed(0)} ms in the kernel` : ''}`, p.at ?? 0);
     }
     const bar = $('progress');
     if (p.total) { delete bar.dataset.indeterminate; $('progress-fill').style.width = `${(100 * (p.done ?? 0)) / p.total}%`; }
@@ -296,6 +302,7 @@ function endRun(): void {
     runLog.endStage();
     const sum = callsSummary(live?.calls ?? []);
     if (sum) runLog.note(sum);
+    runLog.endRun();
 }
 /** Stop the run: the worker goes, and the view keeps what it has. */
 function cancel(): void {
