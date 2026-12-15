@@ -47,9 +47,16 @@ export class View {
     private readonly stage: View3D;
     private shown: Bounds | null = null;
 
-    /** `metersPerUnit`: how long a model unit is (0.001: millimeters). */
-    constructor(host: HTMLElement, metersPerUnit = 1) {
-        this.stage = new View3D(host, { metersPerUnit, hiddenEdges: true, gizmo: 'top-left' });
+    /**
+     * `metersPerUnit`: how long a model unit is (0.001: millimeters).
+     * `onParallel`: called whenever the projection may have changed (the
+     * gizmo's center, a view, the page's own toggle), with whether it is parallel.
+     */
+    constructor(host: HTMLElement, metersPerUnit = 1, onParallel?: (on: boolean) => void) {
+        this.stage = new View3D(host, {
+            metersPerUnit, hiddenEdges: true, gizmo: 'top-left',
+            onCamera: (cam) => onParallel?.(cam.projection === 'parallel'),
+        });
     }
 
     /** Show a drawing. The camera stays where it is if the model is about where it was. */

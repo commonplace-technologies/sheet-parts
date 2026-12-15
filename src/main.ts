@@ -6,7 +6,7 @@
  * house Technical style. Every setting recomputes at once.
  */
 import './sheet-parts.css';
-import { View } from './view/view';
+import { View, type ViewName } from './view/view';
 import { modelDrawing, partColor, partsDrawing } from './draw';
 import type { KernelPartInfo } from './core/kernelParts';
 import { sheetSvg } from './core/export';
@@ -24,7 +24,8 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 const status = $('status');
 const viewHost = $<HTMLDivElement>('view');
 const flatPane = $<HTMLDivElement>('flat');
-const view = new View(viewHost, 0.001);
+// The Parallel toggle shows the projection however it changed: the gizmo's center and the Top and Front views switch it too.
+const view = new View(viewHost, 0.001, (on) => $('projection').setAttribute('aria-pressed', String(on)));
 
 // The method's name comes from one place (`core/method.ts`).
 $<HTMLSelectElement>('method').querySelector('option[value="lamina"]')!.textContent = TRIANGULATED_LABEL;
@@ -300,6 +301,8 @@ function render(): void {
     const flat = show === 'sheets';
     flatPane.hidden = !flat;
     viewHost.hidden = flat;
+    // The camera's tools only where there is a camera.
+    document.querySelector<HTMLElement>('.view-tools')!.style.display = flat ? 'none' : '';
     if (!r) return;
     if (flat) {
         flatPane.replaceChildren(...Array.from({ length: r.sheets.count }, (_, s) => {
@@ -317,6 +320,9 @@ function render(): void {
     if (fitNext) { view.fit(); fitNext = false; }
 }
 
+document.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((b) => b.addEventListener('click', () => {
+    if (b.dataset.view === 'fit') view.fit(); else view.setView(b.dataset.view as ViewName);
+}));
 document.querySelectorAll<HTMLButtonElement>('[data-show]').forEach((b) => b.addEventListener('click', () => { show = b.dataset.show as Show; render(); }));
 const projection = $<HTMLButtonElement>('projection');
 projection.addEventListener('click', () => {
