@@ -236,6 +236,13 @@ export function describeNavigationPreset(
 /** The storage keys (§20). */
 export const NAVIGATION_STORAGE_KEY = 'commonplace.navigation';
 export const WHEEL_STORAGE_KEY = 'commonplace.wheel';
+/**
+ * Which pointing device sends this device's wheel events, when the person
+ * has pinned it: `'mouse'` or `'trackpad'`; absent is `'auto'` (guessed per
+ * stream by `classifyWheel`). Modeler kept this as its own `pointingDevice`
+ * key; it is shared so every Commonplace view reads one answer.
+ */
+export const POINTING_DEVICE_STORAGE_KEY = 'commonplace.pointingDevice';
 
 const PRESET_IDS: readonly string[] = NAVIGATION_PRESETS.map((p) => p.id);
 
@@ -257,6 +264,7 @@ function writeKey(key: string, value: string): void {
 
 let cachedPreset: NavigationPreset | null = null;
 let cachedWheel: WheelDirection | null = null;
+let cachedDevice: 'auto' | 'mouse' | 'trackpad' | null = null;
 /** Set when a choice was made this session but could not be persisted. */
 let chosenThisSession = false;
 const listeners = new Set<() => void>();
@@ -307,6 +315,24 @@ export function setWheelDirection(next: WheelDirection): void {
     publish();
 }
 
+/** The pinned pointing device, or `'auto'` (pass it to `classifyWheel`). */
+export function getPointingDevice(): 'auto' | 'mouse' | 'trackpad' {
+    if (cachedDevice === null) {
+        const v = readKey(POINTING_DEVICE_STORAGE_KEY);
+        cachedDevice = v === 'mouse' || v === 'trackpad' ? v : 'auto';
+    }
+    return cachedDevice;
+}
+
+/** Pin (or, with `'auto'`, unpin), persist and publish the pointing device. */
+export function setPointingDevice(next: 'auto' | 'mouse' | 'trackpad'): void {
+    const changed = getPointingDevice() !== next;
+    writeKey(POINTING_DEVICE_STORAGE_KEY, next);
+    if (!changed) return;
+    cachedDevice = next;
+    publish();
+}
+
 /**
  * Whether this person has chosen a preset on this device — including
  * choosing to keep the default. The onboarding asks only when this is
@@ -330,6 +356,7 @@ export function subscribeNavigation(cb: () => void): () => void {
 export function resetNavigationPresetsForTest(): void {
     cachedPreset = null;
     cachedWheel = null;
+    cachedDevice = null;
     chosenThisSession = false;
     listeners.clear();
 }

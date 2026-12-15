@@ -122,7 +122,8 @@ export class TouchCamera {
         }
         if (model === 'simultaneous') {
             let c = zoom(panBy(cam, dx, dy, h));
-            if (!flat) c = orbitBy(c, (turn(prev.angle, now.angle) / (2 * Math.PI)) * h, 0, h);
+            // A twist turns the model with the fingers: the eye goes the other way round.
+            if (!flat) c = orbitBy(c, (-turn(prev.angle, now.angle) / (2 * Math.PI)) * h, 0, h);
             return c;
         }
         if (model === 'classified') {

@@ -1,6 +1,6 @@
 /**
  * The page's view: the model or the parts (`MeshDrawing`) drawn by the
- * house's 3D View (`vendor/design-system/view3d`, design-system v6.25.0),
+ * house's 3D View (`vendor/design-system/view3d`, design-system v6.31.1),
  * in millimeters. 3D View owns the camera and the house navigation law, the
  * Technical display style, hidden edges, the grid, the lettered world axes,
  * the ground scale bar and the orientation gizmo; this file only turns a
@@ -54,7 +54,7 @@ export class View {
      */
     constructor(host: HTMLElement, metersPerUnit = 1, onParallel?: (on: boolean) => void) {
         this.stage = new View3D(host, {
-            metersPerUnit, hiddenEdges: true, gizmo: 'top-left',
+            metersPerUnit, hiddenEdges: true, gizmo: 'top-left', projection: 'perspective',
             onCamera: (cam) => onParallel?.(cam.projection === 'parallel'),
         });
     }
