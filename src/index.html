@@ -124,6 +124,13 @@
               <button id="export-book" type="button" class="house-button house-button--compact" title="A PDF to build from: the model with its part numbers, one step per part in gluing order, and a map of each sheet.">Assembly book (PDF)</button>
             </div>
           </section>
+          <section class="house-panel-section">
+            <div class="house-panel-section-header"><span class="house-panel-title">Kernel calls</span></div>
+            <div class="house-panel-section-body">
+              <p class="house-field-hint" id="calls-summary">Every call this run makes into the Commonplace kernel, as it makes it.</p>
+              <div class="house-table-wrap calls-wrap" id="calls-wrap"><table class="house-table calls-table"><thead><tr><th>Part</th><th>Call</th><th class="house-num">ms</th><th>Result</th></tr></thead><tbody id="calls-body"></tbody></table></div>
+            </div>
+          </section>
           <p class="house-field-hint credit">After Paul Haeberli's Lamina (2004).</p>
         </div>
       </aside>
@@ -132,7 +139,8 @@
       <div class="house-status-bar-toggles" role="group" aria-label="Display">
         <button type="button" class="house-status-toggle" id="projection" aria-pressed="false" title="Parallel projection">Parallel</button>
       </div>
-      <div class="house-status-bar-main"><span id="status" class="status" role="status" aria-live="polite"></span></div>
+      <div class="house-status-bar-main"><span id="status" class="status" role="status" aria-live="polite"></span><span id="elapsed" class="elapsed" hidden></span><button type="button" class="house-status-toggle" id="cancel" hidden title="Stop this run (Esc)">Cancel</button></div>
+      <div class="progress" id="progress" hidden><div class="progress-fill" id="progress-fill"></div></div>
       <div class="house-status-bar-readouts">
         <span class="house-status-field"><span class="house-cell-label">Parts</span><span class="house-status-field-value" id="ro-parts">–</span></span>
         <span class="house-status-field"><span class="house-cell-label">Sheets</span><span class="house-status-field-value" id="ro-sheets">–</span></span>

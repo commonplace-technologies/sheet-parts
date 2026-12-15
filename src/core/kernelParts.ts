@@ -4,7 +4,7 @@
  * by the kernel's `unfold`, which says whether the flat part is exact. The
  * kernel's own triangles of the face come back for the Parts view.
  */
-import { kernelPieceNow, kernelReady, type KernelCorners } from './kernelBridge';
+import { kernelLog, kernelPieceNow, kernelReady, type KernelCorners } from './kernelBridge';
 export { kernelReady };
 import type { NetMember } from './fitted';
 import type { V2, V3 } from './vec';
@@ -110,10 +110,12 @@ export function foldBands(pieces: NetMember[], tris: Float32Array[]): Float32Arr
  * corner of the part's outline and holes comes back where the kernel lays
  * it, each face moved rigidly onto where sheet-parts laid the part.
  */
-export function kernelPart(q: PartResult, top: MeshTopology): KernelCut | undefined {
+export function kernelPart(q: PartResult, top: MeshTopology, index?: number): KernelCut | undefined {
     if (!q.flat || q.leftOff || !q.surface) return undefined;
     const t0 = performance.now();
+    kernelLog.part = index;
     const r = build(q, top);
+    kernelLog.part = undefined;
     r.info.ms = performance.now() - t0;
     return r;
 }
@@ -189,5 +191,5 @@ function build(q: PartResult, top: MeshTopology): KernelCut {
 /** Every part's kernel build, in order (`undefined` for a part that is left off or has no flat). */
 export async function kernelParts(parts: PartResult[], top: MeshTopology): Promise<(KernelPartInfo | undefined)[]> {
     await kernelReady();
-    return parts.map((q) => q.kernel ?? kernelPart(q, top)?.info);
+    return parts.map((q, i) => q.kernel ?? kernelPart(q, top, i)?.info);
 }

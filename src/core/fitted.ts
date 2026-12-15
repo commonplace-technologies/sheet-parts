@@ -157,13 +157,19 @@ function reflectSurface(pl: MirrorPlane, s: Developable): Developable {
  */
 export interface MirrorOptions { plane: MirrorPlane; straddle: boolean }
 
-export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: number; detail: number; flapDepth: number; fold?: number; room?: V2; straighten?: boolean; borders?: boolean; slit?: boolean; features?: number; minHinge?: number; mirror?: MirrorOptions }): Fitted {
+export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: number; detail: number; flapDepth: number; fold?: number; room?: V2; straighten?: boolean; borders?: boolean; slit?: boolean; features?: number; minHinge?: number; mirror?: MirrorOptions; progress?: (stage: string, of?: Int32Array, count?: number, done?: number, total?: number, detail?: string) => void }): Fitted {
+    const say = opts.progress ?? ((): void => undefined);
     // Feature curves: a seam along a valley is wanted, along a ridge half as much. Charts grow up to them and
     // their borders settle into them.
     const feat = opts.features ? featureCurves(top0, { scale: 1.25 * opts.gap }) : undefined;
     const crease = feat && Float64Array.from(feat.edge, (s) => opts.features! * (s < 0 ? -s : 0.5 * s));
     const seamCost = crease && Float64Array.from(crease, (w) => 1 - w);
-    const charts = developableCharts(top0, sharp, { gap: opts.gap, crease });
+    say('Fitting developable charts');
+    let seeds = 0;
+    const charts = developableCharts(top0, sharp, { gap: opts.gap, crease, onMerge: (n, of) => {
+        seeds ||= n;
+        say('Fitting developable charts', of, -1, seeds - n, seeds, `${n} charts from ${seeds} seeds`);
+    } });
     const fits = charts.fits.slice();
     const curveKey = new Set<number>();
     if (feat) for (let h = 0; h < feat.edge.length; h++) if (feat.edge[h]) {
@@ -171,6 +177,7 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
         curveKey.add(Math.min(a, b) * top0.nV + Math.max(a, b));
     }
     // Borders as short as the gap allows, fitted over the whole mesh at once.
+    say('Settling chart borders', charts.of, charts.count);
     if (opts.borders !== false) {
         const chartRegion = new Int32Array(charts.count);
         for (let t = 0; t < top0.nT; t++) chartRegion[charts.of[t]] = sharp.of[t];
@@ -178,6 +185,7 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
     }
     // Seams cut straight through the triangles they cross, where both sides stay within the gap.
     let top = top0;
+    say('Straightening seams', charts.of, charts.count);
     if (opts.straighten !== false) {
         const region = new Int32Array(charts.count);
         for (let t = 0; t < top0.nT; t++) region[charts.of[t]] = sharp.of[t];
@@ -190,7 +198,10 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
     const byChart: number[][] = Array.from({ length: charts.count }, () => []);
     for (let t = 0; t < top.nT; t++) byChart[charts.of[t]].push(t);
     let pieces: { piece: FlatPiece; chart: number; gap: number; folds: FoldLine[]; count: number }[] = [];
-    for (let c = 0; c < charts.count; c++) for (const piece of developChart(top, byChart[c], fits[c].surface)) pieces.push({ piece, chart: c, gap: fits[c].gap, folds: [], count: 1 });
+    for (let c = 0; c < charts.count; c++) {
+        say('Laying charts flat', undefined, undefined, c, charts.count);
+        for (const piece of developChart(top, byChart[c], fits[c].surface)) pieces.push({ piece, chart: c, gap: fits[c].gap, folds: [], count: 1 });
+    }
     // Mirrored: the half and its pieces, and their mirror images, as one model.
     let half = -1, canon: Int32Array | undefined, halfTris = 0;
     if (opts.mirror) {
@@ -226,6 +237,7 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
     const singles = pieces;
     // Folded nets: neighbours whose seam lies flat alike stay joined, with a fold line between them.
     if (opts.fold && opts.fold > 0) {
+        say('Folding pieces into nets');
         // Mirrored: a seam folds only with its mirror image's; a seam on the plane only if straddling, run by run.
         const cross = (a: number, b: number): boolean => (a < half) !== (b < half);
         const mirrored = half >= 0;
@@ -251,6 +263,7 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
     const parts: FittedPart[] = [];
     const outlines: RegionOutline[] = [];
     pieces.forEach(({ piece, chart, gap, folds, count }, r) => {
+        say('Tracing outlines', undefined, undefined, r, pieces.length);
         const surface = fits[chart].surface;
         const { loops } = traceLoops(top, piece, of);
         // Outer loop: the largest; lay it counterclockwise (outside up), mirroring the piece if need be.

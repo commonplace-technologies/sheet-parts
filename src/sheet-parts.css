@@ -116,3 +116,20 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 /* Totals above the parts table. */
 .totals { display: grid; grid-template-columns: auto 1fr; gap: 2px var(--space-sm); margin-bottom: var(--space-sm); }
 .totals .house-readout-value { text-align: right; }
+
+/* A run's progress: a hairline along the top of the status bar, the time so far, and Cancel. */
+.house-status-bar { position: relative; }
+.house-status-bar-main { display: flex; align-items: center; min-width: 0; }
+.progress { position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--border-color); pointer-events: none; }
+.progress-fill { height: 100%; width: 0; background: var(--text-color); transition: width 0.1s linear; }
+.progress[data-indeterminate] .progress-fill { width: 30%; animation: progress-slide 1.2s ease-in-out infinite; }
+@keyframes progress-slide { from { transform: translateX(-100%); } to { transform: translateX(333%); } }
+@media (prefers-reduced-motion: reduce) { .progress[data-indeterminate] .progress-fill { animation: none; width: 100%; opacity: 0.4; } }
+.elapsed { color: var(--text-light); font-variant-numeric: tabular-nums; padding-right: var(--space-sm); }
+.status { overflow: hidden; text-overflow: ellipsis; }
+
+/* The kernel call log: newest last, scrolled to the end as calls come in. */
+.calls-wrap { max-height: 240px; overflow: auto; }
+.calls-table { font-size: 11px; font-variant-numeric: tabular-nums; }
+.calls-table td, .calls-table th { padding: 1px var(--space-sm) 1px 0; white-space: nowrap; }
+.calls-table tr[data-fail] td { color: var(--danger); }
