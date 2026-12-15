@@ -44,6 +44,8 @@ export interface ChartOptions {
      * cross such edges, and two clusters whose shared border follows them merge after every other pair.
      */
     crease?: Float64Array;
+    /** Called as charts merge: how many there are now, and each triangle's chart. */
+    onMerge?: (charts: number, of: Int32Array) => void;
 }
 
 /** A min-heap of [cost, a, b, stamp]. */
@@ -186,6 +188,8 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
         const g = fitChart(tris[a].concat(tris[b]), false).gap;
         if (g <= 2 * opts.gap) heap.push([g + 2 * opts.gap * creaseShare(a, b), a, b, stamp[a] * 1e6 + stamp[b]]);
     };
+    let charts = alive.filter(Boolean).length;
+    opts.onMerge?.(charts, of);
     for (let a = 0; a < count; a++) if (alive[a]) for (const b of near[a]) if (a < b && alive[b]) offer(a, b);
     while (heap.size) {
         const [, a, b, st] = heap.pop();
@@ -201,6 +205,7 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
         near[a].delete(b); near[b].clear();
         stamp[a]++;
         for (const c of near[a]) if (alive[c]) offer(Math.min(a, c), Math.max(a, c));
+        if (opts.onMerge) opts.onMerge(--charts, of);
     }
 
     // 3. Dissolve small charts into their neighbors.
@@ -245,6 +250,7 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
             for (const e of near[c]) { near[e].delete(c); for (const f of near[c]) if (f !== e) { near[e].add(f); } }
             tris[c] = []; alive[c] = false; near[c].clear(); fit[c] = null;
             removed++;
+            opts.onMerge?.(--charts, of);
         }
         if (!removed) break;
     }

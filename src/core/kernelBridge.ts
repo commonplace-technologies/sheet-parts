@@ -16,6 +16,7 @@
  */
 import { kernelTessellation, loadKernel, loadMesh, unfold } from '@commonplace-technologies/kernel';
 import type { Developable } from './developable';
+import { kernelLog, logged } from './kernelLog';
 import { cross, dot, sub, unit, type V2, type V3 } from './vec';
 
 export interface KernelPiece {
@@ -37,9 +38,13 @@ export interface KernelPiece {
 export type KernelResult = { ok: true; piece: KernelPiece } | { ok: false; reason: string };
 
 let ready: Promise<void> | null = null;
+export { kernelLog };
 /** Load the kernel's lazy parts once. */
 export function kernelReady(): Promise<void> {
-    ready ??= loadKernel();
+    if (!ready) {
+        const t0 = performance.now();
+        ready = loadKernel().then(() => { kernelLog.sink?.({ call: 'loadKernel', ms: performance.now() - t0, ok: true, result: 'loaded' }); });
+    }
     return ready;
 }
 
@@ -421,9 +426,12 @@ export function kernelPieceNow(loop: V3[], flat: V2[], s: Developable, metersPer
     let apexAt: V2 | undefined;
     const ownPlaced: { src: Source; at: V2 }[] = [];
     for (const [d, doc] of made.docs.entries()) {
-        const read = loadMesh(doc);
+        const read = logged('loadMesh', () => loadMesh(doc), (r) => (r.ok ? [true, `face read (${(doc as { mesh: { halfEdges: unknown[] } }).mesh.halfEdges.length / 2} edges)`] : [false, r.error.message]));
         if (!read.ok) return { ok: false, reason: `the kernel refused the face: ${read.error.message}` };
-        const laid = unfold(read.mesh, ['f'], { exactOnly: true });
+        const laid = logged('unfold', () => unfold(read.mesh, ['f'], { exactOnly: true }), (r) => {
+            const pc = r.islands[0]?.pieces[0];
+            return pc ? [true, pc.exact ? 'exact' : `strain ${pc.strain.toExponential(1)}`] : [false, `refused: ${r.refused[0]?.code ?? 'no piece'}`];
+        });
         const piece = laid.islands[0]?.pieces[0];
         if (!piece) return { ok: false, reason: `the kernel did not lay it flat: ${laid.refused[0]?.code ?? 'no piece'}` };
         const mine = piece.loops.map((l) => l.map(([x, y]): V2 => [x / k, y / k]));
@@ -446,7 +454,10 @@ export function kernelPieceNow(loop: V3[], flat: V2[], s: Developable, metersPer
             for (const { src, at } of placed) if (src) ownPlaced.push({ src, at: move(at) });
         }
         strain = Math.max(strain, piece.strain); exact &&= piece.exact;
-        if (triangles) { const t = kernelTessellation(read.mesh).selectedFaceTriangles(new Set(['f'])); if (t) for (const x of t) tris.push(x / k); }
+        if (triangles) {
+            const t = logged('kernelTessellation', () => kernelTessellation(read.mesh).selectedFaceTriangles(new Set(['f'])), (r) => (r ? [true, `${r.length / 9} triangles`] : [false, 'no triangles']));
+            if (t) for (const x of t) tris.push(x / k);
+        }
     }
     // Then from sheet-parts' own flat to where the caller wants the corners (`target`; the same frame unless given).
     const tp = ownPlaced.filter((x) => x.src.hole < 0 && x.src.i >= 0 && target[x.src.i]);

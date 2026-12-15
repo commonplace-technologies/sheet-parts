@@ -18,6 +18,7 @@
  */
 import { fitSurface as kernelFitSurface, type FittedSurface } from '@commonplace-technologies/kernel-stl';
 import { cross, dot, sub, unit, type V3 } from './vec';
+import { logged } from './kernelLog';
 
 export type Developable =
     | { kind: 'plane'; normal: V3; d: number }
@@ -404,7 +405,7 @@ function fitByKernel(pt: Patch, target: number | undefined, refine: boolean): Fi
     const patch = { points: pt.mesh!.points.map(([x, y, z]) => ({ x, y, z })), triangles: pt.mesh!.triangles };
     let best: Fit | null = null;
     for (const kind of ['plane', 'cylinder', 'cone'] as const) {
-        const f = kernelFitSurface(patch, { kind });
+        const f = logged('fitSurface', () => kernelFitSurface(patch, { kind }), (r) => [true, r ? `${kind}, ${patch.triangles.length} triangles` : `no ${kind} fits`]);
         const s = f && fromKernel(f.surface);
         if (!s || aroundApex(s, pt.points)) continue;
         const g = gapOf(s, pt.points);
@@ -412,7 +413,8 @@ function fitByKernel(pt: Patch, target: number | undefined, refine: boolean): Fi
     }
     if (!best) return { surface: fitPlane(pt), gap: Infinity };
     if (refine && target !== undefined && best.gap > target && best.gap < 2 * target) {
-        const f = kernelFitSurface(patch, { kind: best.surface.kind, objective: 'minimax', start: toKernel(best.surface) });
+        const kind = best.surface.kind;
+        const f = logged('fitSurface', () => kernelFitSurface(patch, { kind, objective: 'minimax', start: toKernel(best!.surface) }), (r) => [true, r ? `${kind} minimax, ${patch.triangles.length} triangles` : `no ${kind} fits`]);
         const s = f && fromKernel(f.surface);
         if (s && !aroundApex(s, pt.points)) { const g = gapOf(s, pt.points); if (g < best.gap) best = { surface: s, gap: g }; }
     }

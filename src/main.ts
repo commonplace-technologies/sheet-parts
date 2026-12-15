@@ -7,7 +7,9 @@
  */
 import './sheet-parts.css';
 import { View, type ViewName } from './view/view';
-import { meshPreview, modelDrawing, partColor, partsDrawing } from './draw';
+import { builtDrawing, inkOnly, meshPreview, modelDrawing, partColor, partsDrawing, tinted } from './draw';
+import type { KernelCall, Progress } from './core/progress';
+import type { MeshDrawing } from './view/protocol';
 import type { KernelPartInfo } from './core/kernelParts';
 import { sheetSvg } from './core/export';
 import { bounds, yUpToZUp, type TriMesh } from './core/mesh';
@@ -183,14 +185,15 @@ let busy = false;
 let request = 0;
 function newWorker(): Worker {
     const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-    w.onmessage = (e: MessageEvent<{ id: number; result?: Result; error?: string; kernel?: (KernelPartInfo | undefined)[]; kernelMs?: number; kernelError?: string }>) => {
+    w.onmessage = (e: MessageEvent<{ id: number; result?: Result; error?: string; kernel?: (KernelPartInfo | undefined)[]; kernelMs?: number; kernelError?: string; progress?: Progress; log?: KernelCall[] }>) => {
         if (e.data.id !== request || !mesh) return;
-        if (e.data.kernel || e.data.kernelError) { busy = false; showKernel(e.data.kernel, e.data.kernelMs ?? 0, e.data.kernelError); return; }
-        if (!e.data.result || e.data.result.parts.every((q) => !q.surface)) busy = false;
+        if (e.data.progress || e.data.log) { onLive(e.data.progress, e.data.log ?? []); return; }
+        if (e.data.kernel || e.data.kernelError) { busy = false; running(false); showKernel(e.data.kernel, e.data.kernelMs ?? 0, e.data.kernelError); return; }
+        if (!e.data.result || e.data.result.parts.every((q) => !q.surface)) { busy = false; running(false); }
         if (e.data.error) { say(e.data.error, true); return; }
         showResult(e.data.result!, params());
     };
-    w.onerror = (e) => { busy = false; say(e.message || 'The computation failed.', true); };
+    w.onerror = (e) => { busy = false; running(false); say(e.message || 'The computation failed.', true); };
     return w;
 }
 function compute(): void {
@@ -198,8 +201,108 @@ function compute(): void {
     if (busy && worker) { worker.terminate(); worker = null; }
     worker ??= newWorker();
     busy = true;
+    live = { stage: '', started: performance.now(), built: [], calls: [], tint: undefined };
+    $('calls-body').replaceChildren();
+    renderCallsSummary();
+    running(true);
     worker.postMessage({ id: ++request, mesh: { pos: mesh.pos, tri: mesh.tri }, params: params() });
 }
+
+/**
+ * The run as it goes (`core/progress.ts`): its stage, a bar and the time so far in the status bar; the model
+ * tinted by its regions as they settle, then each part as the kernel builds it, in the view and the table
+ * (while a new model has no parts yet); and every call into the kernel in the Kernel calls log.
+ */
+let live: { stage: string; done?: number; total?: number; started: number; tint?: Uint8Array; built: { index: number; info: KernelPartInfo }[]; calls: KernelCall[] } | null = null;
+let ticker = 0;
+function running(on: boolean): void {
+    $('cancel').hidden = !on;
+    $('elapsed').hidden = !on;
+    $('progress').hidden = !on;
+    clearInterval(ticker);
+    if (on) { tick(); ticker = window.setInterval(tick, 100); }
+}
+function tick(): void {
+    if (live) $('elapsed').textContent = `${((performance.now() - live.started) / 1000).toFixed(1)} s`;
+}
+function onLive(p: Progress | undefined, calls: KernelCall[]): void {
+    if (!live) return;
+    if (calls.length) { live.calls.push(...calls); appendCalls(calls); }
+    if (!p) return;
+    live.stage = p.stage; live.done = p.done; live.total = p.total;
+    const n = p.detail ? `: ${p.detail}` : p.total ? ` (${Math.min(p.total, (p.done ?? 0) + (p.part ? 0 : 1))} of ${p.total})` : '';
+    say(`${p.stage}${n}…`);
+    const bar = $('progress');
+    if (p.total) { delete bar.dataset.indeterminate; $('progress-fill').style.width = `${(100 * (p.done ?? 0)) / p.total}%`; }
+    else { bar.dataset.indeterminate = 'true'; $('progress-fill').style.width = ''; }
+    if (p.tint) { live.tint = p.tint; if (!result) renderSoon(); }
+    if (p.part) {
+        live.built.push(p.part);
+        const exact = live.built.filter((b) => b.info.exact).length;
+        if (!result) {
+            kernelLine = `The kernel has built ${live.built.length} part${live.built.length === 1 ? '' : 's'}; ${exact} exact.`;
+            renderKernelLine();
+            appendLiveRow(p.part.index, p.part.info);
+            renderSoon();
+        }
+    }
+}
+let renderPending = false;
+function renderSoon(): void {
+    if (renderPending) return;
+    renderPending = true;
+    requestAnimationFrame(() => { renderPending = false; render(); });
+}
+/** A table row for a part the kernel has just built, before the run's result gives its size and gap. */
+function appendLiveRow(i: number, k: KernelPartInfo): void {
+    const tr = document.createElement('tr');
+    const text = k.exact ? 'Exact' : k.reason ? `Not built: ${k.reason}` : `Strain ${k.strain.toExponential(1)}`;
+    for (const [j, t] of [String(i + 1), '…', '…', text, k.ms !== undefined ? `${k.ms.toFixed(0)} ms in the kernel` : ''].entries()) {
+        const td = document.createElement('td');
+        td.textContent = t;
+        if (j === 0) { const sw = document.createElement('span'); sw.className = 'swatch'; sw.style.background = `var(${partColor(i % 8)})`; td.prepend(sw); }
+        if (j === 1 || j === 2) td.className = 'house-num';
+        tr.append(td);
+    }
+    $('parts-body').append(tr);
+}
+const CALLS_SHOWN = 2000;
+function appendCalls(calls: KernelCall[]): void {
+    const wrap = $('calls-wrap');
+    const atEnd = wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 4;
+    $('calls-body').append(...calls.map((c) => {
+        const tr = document.createElement('tr');
+        if (!c.ok) tr.dataset.fail = 'true';
+        for (const [j, t] of [c.part === undefined ? '' : String(c.part + 1), c.call, c.ms < 10 ? c.ms.toFixed(1) : c.ms.toFixed(0), c.result].entries()) {
+            const td = document.createElement('td');
+            td.textContent = t;
+            if (j === 2) td.className = 'house-num';
+            tr.append(td);
+        }
+        return tr;
+    }));
+    // The table keeps the latest calls; the summary counts them all.
+    const body = $('calls-body');
+    while (body.children.length > CALLS_SHOWN) body.firstElementChild!.remove();
+    if (atEnd) wrap.scrollTop = wrap.scrollHeight;
+    renderCallsSummary();
+}
+function renderCallsSummary(): void {
+    const calls = live?.calls ?? [];
+    if (!calls.length) { $('calls-summary').textContent = 'Every call this run makes into the Commonplace kernel, as it makes it.'; return; }
+    const by = new Map<string, { n: number; ms: number }>();
+    let ms = 0, failed = 0;
+    for (const c of calls) { const b = by.get(c.call) ?? { n: 0, ms: 0 }; b.n++; b.ms += c.ms; by.set(c.call, b); ms += c.ms; if (!c.ok) failed++; }
+    $('calls-summary').textContent = `${calls.length} call${calls.length === 1 ? '' : 's'}, ${(ms / 1000).toFixed(2)} s in the kernel${failed ? `, ${failed} refused` : ''}: ${[...by].map(([k, b]) => `${k} ×${b.n} (${(b.ms / 1000).toFixed(2)} s)`).join(', ')}.${calls.length > CALLS_SHOWN ? ` The last ${CALLS_SHOWN} are listed.` : ''}`;
+}
+/** Stop the run: the worker goes, and the view keeps what it has. */
+function cancel(): void {
+    if (!busy || !worker) return;
+    worker.terminate(); worker = null; busy = false; ++request;
+    running(false);
+    say(result ? 'Stopped: the parts shown are from before the change.' : 'Stopped.');
+}
+$('cancel').addEventListener('click', cancel);
 function showResult(r: Result, _p: Params): void {
     if (!mesh) return;
     try {
@@ -295,6 +398,14 @@ function renderTable(r: Result): void {
     }));
 }
 
+/** The model as read, drawn once per model, size and sharp-edge angle. */
+let previewOf: { mesh: TriMesh; unit: number; sharp: number; d: MeshDrawing } | null = null;
+function preview(m: TriMesh): MeshDrawing {
+    const unit = params().unit, sharp = Number($<HTMLInputElement>('sharp').value);
+    if (previewOf?.mesh !== m || previewOf.unit !== unit || previewOf.sharp !== sharp) previewOf = { mesh: m, unit, sharp, d: meshPreview(unit === 1 ? m : scaleMesh(m, unit), sharp) };
+    return previewOf.d;
+}
+
 function render(): void {
     const r = result;
     document.querySelectorAll<HTMLButtonElement>('[data-show]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.show === show)));
@@ -307,8 +418,11 @@ function render(): void {
         // No parts yet (the worker is making them): the model as read, framed, so the view is never empty.
         flatPane.replaceChildren();
         if (!flat && mesh) {
-            const unit = params().unit;
-            view.setMeshes([meshPreview(unit === 1 ? mesh : scaleMesh(mesh, unit), Number($<HTMLInputElement>('sharp').value))]);
+            const base = preview(mesh);
+            const built = live?.built.filter((b) => b.info.tris?.length).map((b) => ({ index: b.index, tris: b.info.tris! })) ?? [];
+            // The model tinted by its regions; once the kernel builds parts, its ink alone with the parts on it.
+            if (built.length) view.setMeshes([inkOnly(base), builtDrawing(built)], true);
+            else view.setMeshes([live?.tint ? tinted(base, live.tint) : base]);
             if (fitNext) { view.fit(); fitNext = false; }
         }
         return;
@@ -342,6 +456,7 @@ projection.addEventListener('click', () => {
 document.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();
+    if (e.key === 'Escape' && busy) { cancel(); return; }
     if (k === 'm') { show = 'model'; render(); } else if (k === 'p') { show = 'parts'; render(); } else if (k === 'l') { show = 'sheets'; render(); }
     else if (k === 'f') view.fit(); else if (k === '1') view.setView('top'); else if (k === '2') view.setView('front'); else if (k === '3') view.setView('iso');
 });
@@ -395,8 +510,9 @@ function open(name: string, m: TriMesh, units?: string, parts?: number, up?: 'y'
     fitGapToSize();
     showSize();
     // The last model's parts and readouts go; the new model shows at once while its parts are made.
-    result = null;
-    for (const id of ['ro-parts', 'ro-sheets', 'ro-gap']) $(id).textContent = '–';
+    result = null; live = null;
+    for (const id of ['ro-parts', 'ro-sheets', 'ro-gap', 'ro-tris']) $(id).textContent = '–';
+    $('ro-checks').textContent = '';
     $('parts-body').replaceChildren(); $('totals').replaceChildren(); $('too-tight').hidden = true;
     kernelLine = ''; renderKernelLine();
     render();

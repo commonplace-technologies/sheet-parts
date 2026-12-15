@@ -10,6 +10,7 @@ import { findMirror, halfMesh, type Mirror, type MirrorPlane } from './symmetry'
 import { narrowerThan } from './narrow';
 import type { Developable } from './developable';
 import type { KernelPartInfo } from './kernelParts';
+import type { OnProgress } from './progress';
 import type { FoldLine } from './nets';
 import { packSheets, type Sheets } from './layout';
 import { bounds, topology, type MeshTopology, type TriMesh } from './mesh';
@@ -159,17 +160,28 @@ export function scaleMesh(mesh: TriMesh, s: number): TriMesh {
 }
 
 /** The kernel's build of a fitted part, and its flat corners (`kernelParts.ts` `kernelPart`, once the kernel is loaded). */
-export type KernelBuild = (part: PartResult, top: MeshTopology) => { info: KernelPartInfo; flat?: V2[]; holes?: V2[][] } | undefined;
+export type KernelBuild = (part: PartResult, top: MeshTopology, index?: number) => { info: KernelPartInfo; flat?: V2[]; holes?: V2[][] } | undefined;
 
 /** Runs the pipeline; for fitted parts, `kernel` builds each part in the kernel and the sheets are cut from its flat. */
-export function run(input: TriMesh, p: Params, kernel?: KernelBuild): Result {
+export function run(input: TriMesh, p: Params, kernel?: KernelBuild, onProgress?: OnProgress): Result {
     const t0 = performance.now();
+    const say = onProgress ?? ((): void => undefined);
+    /** The input's triangles tinted by regions over them (`of`, on the input's own topology). */
+    const tint = (of: Int32Array, count: number): Uint8Array => {
+        const c = colorRegions(top, { of, count }, CATEGORICAL_COLORS);
+        return Uint8Array.from(of, (r) => c[r]);
+    };
+    say({ stage: 'Reading the model' });
     const mesh = p.unit === 1 ? input : scaleMesh(input, p.unit);
     const top = topology(mesh);
     const diag = len(bounds(mesh).size);
+    say({ stage: 'Splitting at sharp edges' });
     const sharp = mergeSmall(top, sharpRegions(top, p.sharpDeg), 0.004);
+    say({ stage: 'Splitting at sharp edges', tint: tint(sharp.of, sharp.count) });
     if (p.method === 'fitted') return runFitted();
+    say({ stage: 'Refining regions' });
     let regions = p.targetParts > sharp.count ? refineRegions(top, sharp, p.targetParts) : sharp;
+    say({ stage: 'Spanning and laying parts flat', tint: tint(regions.of, regions.count) });
     const lengthScale = diag / 10;
     const weights = { fit: 1, bend: (0.02 + 2 * (1 - p.flex) * (1 - p.flex)) * lengthScale };
     let outlines: Outlines = buildOutlines(top, regions, p.detail * diag, Math.min(p.maxPoints, MAX_POINTS));
@@ -227,13 +239,27 @@ export function run(input: TriMesh, p: Params, kernel?: KernelBuild): Result {
                 fsharp = mergeSmall(ftop, sharpRegions(ftop, p.sharpDeg), 0.008);
             }
         }
-        const f = fittedParts(ftop, fsharp, { mirror: mirror?.used ? { plane: mirror, straddle: p.mirror === 'straddle' } : undefined, gap: p.fitGap, detail: p.detail * diag, flapDepth: p.flapDepth, fold: p.fitFold, straighten: p.fitStraight, borders: p.fitBorders, slit: p.fitSlit, features: p.fitFeatures, minHinge: p.fitHinge * diag,
+        // Charts on the input's own triangles tint the model as they settle (not on a mirrored half: its triangles are not the input's).
+        // A tint at most every 400 ms in a stage (coloring the regions takes a moment on a large model).
+        let tinted = 0, tintStage = '';
+        const progress = (stage: string, of?: Int32Array, count?: number, done?: number, total?: number, detail?: string): void => {
+            const now = performance.now();
+            const wantTint = !!of && ftop === top && (stage !== tintStage || now - tinted > 400);
+            if (wantTint) { tinted = now; tintStage = stage; }
+            say({ stage, done, total, detail, ...(wantTint ? { tint: tint(of!, count !== undefined && count >= 0 ? count : of!.reduce((m, x) => Math.max(m, x), -1) + 1) } : {}) });
+        };
+        const f = fittedParts(ftop, fsharp, { progress, mirror: mirror?.used ? { plane: mirror, straddle: p.mirror === 'straddle' } : undefined, gap: p.fitGap, detail: p.detail * diag, flapDepth: p.flapDepth, fold: p.fitFold, straighten: p.fitStraight, borders: p.fitBorders, slit: p.fitSlit, features: p.fitFeatures, minHinge: p.fitHinge * diag,
             room: [p.sheetW - 2 * p.margin - 2 * p.flapDepth, p.sheetH - 2 * p.margin - 2 * p.flapDepth] });
-        const fparts: PartResult[] = f.parts.map((q0) => {
+        // Kept parts keep their order and go first (left-off parts last), so the n-th kept part is part n in the table.
+        let kept = 0;
+        const fparts: PartResult[] = f.parts.map((q0, fi) => {
             // A part narrower than the gap stands for less than the fit already misses by: it is left off the sheets.
             const leftOff = narrowerThan([q0.flat, ...q0.holes], p.fitGap);
+            const index = leftOff ? -1 : kept++;
+            if (kernel) say({ stage: 'Building parts in the kernel', done: fi, total: f.parts.length });
             // The kernel, when given: the part is cut from the kernel's flat corners.
-            const k = !leftOff && kernel ? kernel({ region: q0.region, outline: q0.outline, flat: q0.flat, holes: q0.holes, holeVerts: q0.holeVerts, glue: q0.glue, surface: q0.surface, members: q0.members } as PartResult, f.top) : undefined;
+            const k = !leftOff && kernel ? kernel({ region: q0.region, outline: q0.outline, flat: q0.flat, holes: q0.holes, holeVerts: q0.holeVerts, glue: q0.glue, surface: q0.surface, members: q0.members } as PartResult, f.top, index) : undefined;
+            if (k) say({ stage: 'Building parts in the kernel', done: fi + 1, total: f.parts.length, part: { index, info: k.info } });
             const q = k?.flat ? { ...q0, flat: k.flat, holes: k.holes ?? q0.holes } : q0;
             const c = fittedCut(q, f.outlines.seams, p.flapDepth);
             let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -245,6 +271,7 @@ export function run(input: TriMesh, p: Params, kernel?: KernelBuild): Result {
             };
         });
         // Left-off parts go last.
+        say({ stage: 'Laying out the sheets' });
         const r = finish(f.regions, f.outlines, [...fparts.filter((q) => !q.leftOff), ...fparts.filter((q) => q.leftOff)], f.top, mirror?.used ? mirror : undefined);
         return mirror ? { ...r, mirror } : r;
     }

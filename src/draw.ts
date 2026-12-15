@@ -57,6 +57,38 @@ export function meshPreview(m: TriMesh, sharpDeg: number): MeshDrawing {
     return finish(b, 'Model', `${top.nT} triangles`);
 }
 
+/** `meshPreview` tinted: its triangles grouped into one face per color, `tint` a categorical color index per triangle. */
+export function tinted(d: MeshDrawing, tint: Uint8Array): MeshDrawing {
+    const nT = d.positions.length / 9;
+    if (tint.length !== nT) return d;
+    const colors = [...new Set(tint)].sort((a, b) => a - b);
+    const positions = new Float32Array(d.positions.length), normals = new Float32Array(d.normals.length);
+    const faceStarts = [0];
+    let o = 0;
+    for (const c of colors) {
+        for (let t = 0; t < nT; t++) if (tint[t] === c) {
+            positions.set(d.positions.subarray(9 * t, 9 * t + 9), o); normals.set(d.normals.subarray(9 * t, 9 * t + 9), o); o += 9;
+        }
+        faceStarts.push(o / 3);
+    }
+    return { ...d, positions, normals, faceIds: colors.map((c) => `regions ${c}`), faceStarts: Uint32Array.from(faceStarts), faceColors: colors.map((c) => partColor(c)) };
+}
+
+/** A drawing's ink only, no faces: the model behind the parts as the kernel builds them. */
+export function inkOnly(d: MeshDrawing): MeshDrawing {
+    return { ...d, positions: new Float32Array(0), normals: new Float32Array(0), faceIds: [], faceStarts: Uint32Array.of(0), faceColors: [] };
+}
+
+/** The parts the kernel has built so far: each its kernel face's triangles (x y z, model units), colored by its number. */
+export function builtDrawing(parts: readonly { index: number; tris: Float32Array }[]): MeshDrawing {
+    const b = start();
+    for (const { index, tris } of parts) {
+        for (let j = 0; j + 8 < tris.length; j += 9) triangle(b, [tris[j], tris[j + 1], tris[j + 2]], [tris[j + 3], tris[j + 4], tris[j + 5]], [tris[j + 6], tris[j + 7], tris[j + 8]]);
+        b.faceIds.push(`part ${index + 1}`); b.faceStarts.push(b.positions.length / 3); b.faceColors.push(partColor(index % 8));
+    }
+    return finish(b, 'Built', `${parts.length} parts built`);
+}
+
 /** The model, one face per region, inked along the region borders and the cuts made to open them. */
 export function modelDrawing(r: Result): MeshDrawing {
     const { top, regions } = r;

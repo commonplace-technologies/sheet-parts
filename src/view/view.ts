@@ -59,9 +59,13 @@ export class View {
         });
     }
 
-    /** Show a drawing. The camera stays where it is if the model is about where it was. */
-    setMeshes(meshes: readonly MeshDrawing[]): void {
+    /**
+     * Show a drawing. The camera stays where it is if the model is about where it was, or with `keepCamera`
+     * (a run's partial drawing: its bounds are not the model's, and the next full drawing is compared with the last).
+     */
+    setMeshes(meshes: readonly MeshDrawing[], keepCamera = false): void {
         const list: DisplayList = meshes.map(displayBody);
+        if (keepCamera) { this.stage.setDisplayList(list, { fit: false }); return; }
         const before = this.shown;
         const after = boundsOf(list);
         this.shown = after;
