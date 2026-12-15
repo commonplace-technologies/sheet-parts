@@ -1,6 +1,8 @@
 /** The model and the parts as the testbed's view draws them (`MeshDrawing`). */
 import type { MeshDrawing } from './view/protocol';
 import type { Result } from './core/pipeline';
+import { topology, type TriMesh } from './core/mesh';
+import { mergeSmall, sharpRegions } from './core/regions';
 import type { V3 } from './core/vec';
 
 interface Builder {
@@ -33,6 +35,27 @@ function finish(b: Builder, label: string, summary: string): MeshDrawing {
 
 /** A part's face color token, from its region's categorical color (see `sheet-parts.css`). */
 export const partColor = (c: number): string => `--sp-part-${c + 1}`;
+
+/**
+ * The model as read, before the parts are made: paper faces, inked along its
+ * open edges and the borders of its sharp-edged regions (the pipeline's first
+ * split, small regions merged, so a scan's noise draws no ink). The page shows
+ * it at once while the worker makes the parts, so the camera has the model to frame.
+ */
+export function meshPreview(m: TriMesh, sharpDeg: number): MeshDrawing {
+    const top = topology(m);
+    const of = mergeSmall(top, sharpRegions(top, sharpDeg), 0.004).of;
+    const p = (v: number): V3 => [m.pos[3 * v], m.pos[3 * v + 1], m.pos[3 * v + 2]];
+    const b = start();
+    for (let t = 0; t < top.nT; t++) triangle(b, p(m.tri[3 * t]), p(m.tri[3 * t + 1]), p(m.tri[3 * t + 2]));
+    b.faceIds.push('model'); b.faceStarts.push(b.positions.length / 3);
+    for (let h = 0; h < 3 * top.nT; h++) {
+        const tw = top.twin[h], t = Math.floor(h / 3);
+        if (tw >= 0 && (tw < h || of[Math.floor(tw / 3)] === of[t])) continue;
+        edge(b, `edge ${h}`, 0, [p(m.tri[h]), p(m.tri[3 * t + ((h % 3) + 1) % 3])]);
+    }
+    return finish(b, 'Model', `${top.nT} triangles`);
+}
 
 /** The model, one face per region, inked along the region borders and the cuts made to open them. */
 export function modelDrawing(r: Result): MeshDrawing {

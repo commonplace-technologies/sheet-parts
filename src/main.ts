@@ -7,7 +7,7 @@
  */
 import './sheet-parts.css';
 import { View, type ViewName } from './view/view';
-import { modelDrawing, partColor, partsDrawing } from './draw';
+import { meshPreview, modelDrawing, partColor, partsDrawing } from './draw';
 import type { KernelPartInfo } from './core/kernelParts';
 import { sheetSvg } from './core/export';
 import { bounds, yUpToZUp, type TriMesh } from './core/mesh';
@@ -303,7 +303,16 @@ function render(): void {
     viewHost.hidden = flat;
     // The camera's tools only where there is a camera.
     document.querySelector<HTMLElement>('.view-tools')!.style.display = flat ? 'none' : '';
-    if (!r) return;
+    if (!r) {
+        // No parts yet (the worker is making them): the model as read, framed, so the view is never empty.
+        flatPane.replaceChildren();
+        if (!flat && mesh) {
+            const unit = params().unit;
+            view.setMeshes([meshPreview(unit === 1 ? mesh : scaleMesh(mesh, unit), Number($<HTMLInputElement>('sharp').value))]);
+            if (fitNext) { view.fit(); fitNext = false; }
+        }
+        return;
+    }
     if (flat) {
         flatPane.replaceChildren(...Array.from({ length: r.sheets.count }, (_, s) => {
             const fig = document.createElement('figure');
@@ -385,6 +394,12 @@ function open(name: string, m: TriMesh, units?: string, parts?: number, up?: 'y'
     scale = 1;
     fitGapToSize();
     showSize();
+    // The last model's parts and readouts go; the new model shows at once while its parts are made.
+    result = null;
+    for (const id of ['ro-parts', 'ro-sheets', 'ro-gap']) $(id).textContent = '–';
+    $('parts-body').replaceChildren(); $('totals').replaceChildren(); $('too-tight').hidden = true;
+    kernelLine = ''; renderKernelLine();
+    render();
     schedule();
 }
 
