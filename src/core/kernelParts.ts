@@ -10,6 +10,8 @@ import type { NetMember } from './fitted';
 import type { V2, V3 } from './vec';
 import type { PartResult } from './pipeline';
 import { vtx, type MeshTopology } from './mesh';
+import { projectTo } from './developable';
+
 
 export interface KernelPartInfo {
     /** Laid flat with every length as on the surface. */
@@ -67,6 +69,42 @@ export interface KernelCut {
 const key = (p: V3): string => `${p[0]},${p[1]},${p[2]}`;
 
 /**
+ * Where a folded net's pieces meet: each piece's kernel face lies on its own surface, within the gap of the
+ * model, so at a fold the two faces' sides stand apart by up to twice the gap (the folded paper bends to
+ * close it). A band of triangles from one side to the other along each fold fills that, leaving each face
+ * as the kernel made it. `tris`: each piece's triangles, turned to face the way the part does.
+ */
+export function foldBands(pieces: NetMember[], tris: Float32Array[]): Float32Array[] {
+    const sideKey = (p: V3, q: V3): string => [key(p), key(q)].sort().join('|');
+    const sides = new Map<string, number[]>();
+    pieces.forEach((m, j) => m.loop.forEach((p, i) => { const k = sideKey(p, m.loop[(i + 1) % m.loop.length]); const js = sides.get(k) ?? []; if (!js.includes(j)) js.push(j); sides.set(k, js); }));
+    // A corner where the kernel put it on piece j: its nearest triangle corner there.
+    const memo = new Map<string, V3>();
+    const corner = (j: number, p: V3): V3 => {
+        const k = `${j}:${key(p)}`;
+        let c = memo.get(k);
+        if (c) return c;
+        const t = tris[j], o = projectTo(pieces[j].surface, p);
+        let best = Infinity, bi = -1;
+        for (let v = 0; v + 2 < t.length; v += 3) { const d = (t[v] - o[0]) ** 2 + (t[v + 1] - o[1]) ** 2 + (t[v + 2] - o[2]) ** 2; if (d < best) { best = d; bi = v; } }
+        c = bi >= 0 && best < 1 ? [t[bi], t[bi + 1], t[bi + 2]] : o;
+        memo.set(k, c);
+        return c;
+    };
+    return pieces.map((m, j) => {
+        const band: number[] = [];
+        m.loop.forEach((p, i) => {
+            const q = m.loop[(i + 1) % m.loop.length], other = sides.get(sideKey(p, q))!.find((x) => x > j);
+            if (other === undefined) return;
+            const a = corner(j, p), b = corner(j, q), c = corner(other, q), d = corner(other, p);
+            // Both ways round: the band may twist between two faces that face apart, and shows from either side.
+            for (const x of [a, b, c, a, c, d, a, c, b, a, d, c]) band.push(x[0], x[1], x[2]);
+        });
+        return Float32Array.from(band);
+    });
+}
+
+/**
  * One part through the kernel, once it is loaded (`kernelReady`): a folded
  * net piece by piece, each on its own surface, holes as inner loops. Every
  * corner of the part's outline and holes comes back where the kernel lays
@@ -95,7 +133,7 @@ function build(q: PartResult, top: MeshTopology): KernelCut {
             if (!r.ok) return no(pieces.length > 1 ? `a piece of its net: ${r.reason}` : r.reason);
             exact &&= r.piece.exact; strain = Math.max(strain, r.piece.strain); strips += r.piece.strips;
             a += r.piece.area;
-            if (r.piece.tris) tris.push(facing(r.piece.tris, m.loop));
+            tris.push(r.piece.tris ? facing(r.piece.tris, m.loop) : new Float32Array());
             laid.push(r.piece.corners);
         }
         // Every place the kernel gives each corner in the part (a corner on a cut or a fold has several).
@@ -110,6 +148,8 @@ function build(q: PartResult, top: MeshTopology): KernelCut {
             const f = m.place;
             placeAll(m, laid[j], f ? ([x0, y]) => { const x = f.m ? -x0 : x0; return [f.c * x - f.s * y + f.t[0], f.s * x + f.c * y + f.t[1]]; } : (p) => p);
         });
+        // A net's folds: the band where the folded paper meets across its pieces' surfaces.
+        if (pieces.length > 1) tris.push(...foldBands(pieces, tris));
         const all = new Float32Array(tris.reduce((n, t) => n + t.length, 0));
         let o = 0; for (const t of tris) { all.set(t, o); o += t.length; }
         // Each corner of the outline takes the kernel's place nearest where sheet-parts laid it.
