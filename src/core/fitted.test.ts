@@ -14,6 +14,13 @@ describe('fitted method', () => {
         for (const p of r.parts) expect(p.size[0] * p.size[1]).toBeGreaterThan(0);
     });
 
+    it('cuts parts with no flaps when glue flaps are off', () => {
+        const r = run(box(120, 80, 60), { ...DEFAULTS, method: 'fitted', fitGap: 1, flapDepth: 0 });
+        expect(r.drawn.reduce((s, d) => s + d.score.length, 0)).toBe(0);
+        // The cut is the outline alone.
+        for (let i = 0; i < r.parts.length; i++) expect(r.drawn[i].cut.length).toBe(r.parts[i].flat!.length);
+    });
+
     it('folds a box into one net: five mountain folds, flaps on the other seven edges', () => {
         const r = run(box(120, 80, 60), { ...DEFAULTS, method: 'fitted', fitGap: 1 });
         expect(r.parts).toHaveLength(1);
