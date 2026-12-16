@@ -5,7 +5,9 @@
  */
 import { KERNEL_FIT } from './developable';
 import { cutPath, centroid, glueRuns, seamLabels, type CutPath, type GlueLoop } from './joins';
-import { fittedCut, fittedParts, type NetMember } from './fitted';
+import { fittedCut, fittedPartsSteps, type NetMember } from './fitted';
+import { drive } from './charts';
+import type { ChartAnswer, ChartBatch } from './chartFit';
 import { findMirror, halfMesh, type Mirror, type MirrorPlane } from './symmetry';
 import { narrowerThan } from './narrow';
 import type { Developable } from './developable';
@@ -164,6 +166,11 @@ export type KernelBuild = (part: PartResult, top: MeshTopology, index?: number) 
 
 /** Runs the pipeline; for fitted parts, `kernel` builds each part in the kernel and the sheets are cut from its flat. */
 export function run(input: TriMesh, p: Params, kernel?: KernelBuild, onProgress?: OnProgress): Result {
+    return drive(runSteps(input, p, kernel, onProgress));
+}
+
+/** {@link run}, as a run that asks for its chart fits in batches: drive it in this thread or with a pool of workers (`chartPool.ts`). */
+export function* runSteps(input: TriMesh, p: Params, kernel?: KernelBuild, onProgress?: OnProgress): Generator<ChartBatch, Result, ChartAnswer[]> {
     const t0 = performance.now();
     const say = onProgress ?? ((): void => undefined);
     /** The input's triangles tinted by regions over them (`of`, on the input's own topology). */
@@ -180,7 +187,7 @@ export function run(input: TriMesh, p: Params, kernel?: KernelBuild, onProgress?
     // a small share of the surface, and merging by share let charts wrap cylinders round its square corners).
     const sharp = p.method === 'fitted' ? mergeNarrow(top, sharpRegions(top, p.sharpDeg), p.fitGap) : mergeSmall(top, sharpRegions(top, p.sharpDeg), 0.004);
     say({ stage: 'Splitting at sharp edges', tint: tint(sharp.of, sharp.count) });
-    if (p.method === 'fitted') return runFitted();
+    if (p.method === 'fitted') return yield* runFitted();
     say({ stage: 'Refining regions' });
     let regions = p.targetParts > sharp.count ? refineRegions(top, sharp, p.targetParts) : sharp;
     say({ stage: 'Spanning and laying parts flat', tint: tint(regions.of, regions.count) });
@@ -229,7 +236,7 @@ export function run(input: TriMesh, p: Params, kernel?: KernelBuild, onProgress?
     }); }
     return finish(regions, outlines, parts);
 
-    function runFitted(): Result {
+    function* runFitted(): Generator<ChartBatch, Result, ChartAnswer[]> {
         KERNEL_FIT.on = !!p.fitKernel;
         // Mirroring: fit one half of the model, if it is symmetric enough, and mirror the result.
         let ftop = top, fsharp = sharp, mirror: Result['mirror'];
@@ -250,7 +257,7 @@ export function run(input: TriMesh, p: Params, kernel?: KernelBuild, onProgress?
             if (wantTint) { tinted = now; tintStage = stage; }
             say({ stage, done, total, detail, ...(wantTint ? { tint: tint(of!, count !== undefined && count >= 0 ? count : of!.reduce((m, x) => Math.max(m, x), -1) + 1) } : {}) });
         };
-        const f = fittedParts(ftop, fsharp, { progress, mirror: mirror?.used ? { plane: mirror, straddle: p.mirror === 'straddle' } : undefined, gap: p.fitGap, detail: p.detail * diag, flapDepth: p.flapDepth, fold: p.fitFold, straighten: p.fitStraight, borders: p.fitBorders, slit: p.fitSlit, features: p.fitFeatures, minHinge: p.fitHinge * diag,
+        const f = yield* fittedPartsSteps(ftop, fsharp, { progress, mirror: mirror?.used ? { plane: mirror, straddle: p.mirror === 'straddle' } : undefined, gap: p.fitGap, detail: p.detail * diag, flapDepth: p.flapDepth, fold: p.fitFold, straighten: p.fitStraight, borders: p.fitBorders, slit: p.fitSlit, features: p.fitFeatures, minHinge: p.fitHinge * diag,
             room: [p.sheetW - 2 * p.margin - 2 * p.flapDepth, p.sheetH - 2 * p.margin - 2 * p.flapDepth] });
         // Kept parts keep their order and go first (left-off parts last), so the n-th kept part is part n in the table.
         let kept = 0;

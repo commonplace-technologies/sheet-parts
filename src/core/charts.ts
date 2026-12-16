@@ -15,11 +15,11 @@
  *
  * Clusters never merge across a sharp or open edge.
  */
+import { chartFitter, type ChartAnswer, type ChartBatch, type ChartJob, type ChartSetup } from './chartFit';
 import { liesFlat } from './develop';
-import { distanceTo, fitDevelopable, KERNEL_FIT, misfacing, type Fit, type Patch } from './developable';
-import { triNormal, vtx, type MeshTopology } from './mesh';
+import { distanceTo, KERNEL_FIT, MINIMAX, type Fit } from './developable';
+import { vtx, type MeshTopology } from './mesh';
 import type { Regions } from './regions';
-import type { V3 } from './vec';
 
 export interface Charts extends Regions {
     /** Each chart's developable and its gap. */
@@ -71,9 +71,30 @@ class Heap {
         }
         return top;
     }
+    peek(): [number, number, number, number] { return this.a[0]; }
 }
 
+/** How many pairs' full fits a merge asks for at once. Bigger keeps more workers busy, and wastes more fits a merge makes stale. */
+const AHEAD = 8;
+let nextSetup = 0;
+
+/** {@link developableChartsSteps}, with every fit worked in this thread. */
 export function developableCharts(top: MeshTopology, sharp: Regions, opts: ChartOptions): Charts {
+    return drive(developableChartsSteps(top, sharp, opts));
+}
+
+/** Work a run that asks for batches of chart fits, in this thread. */
+export function drive<T>(steps: Generator<ChartBatch, T, ChartAnswer[]>): T {
+    let r = steps.next();
+    while (!r.done) r = steps.next(r.value.run());
+    return r.value;
+}
+
+/**
+ * The charts, as a run that asks for its fits in batches (`chartFit.ts`):
+ * drive it with {@link drive} or a pool of workers (`chartPool.ts`).
+ */
+export function* developableChartsSteps(top: MeshTopology, sharp: Regions, opts: ChartOptions): Generator<ChartBatch, Charts, ChartAnswer[]> {
     const nT = top.nT, m = top.mesh;
     const seedSize = opts.seedSize ?? Math.max(1, Math.ceil(nT / 3000));
     const maxSample = opts.maxSample ?? 1500;
@@ -117,51 +138,13 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
     // 2. Merge greedily by the union's gap.
     const alive = tris.map((t) => t.length > 0);
     const stamp = new Int32Array(count);
-    const meshOf = (ts: number[]): { points: V3[]; triangles: [number, number, number][] } => {
-        const at = new Map<number, number>(), points: V3[] = [];
-        const id = (v: number): number => { let i = at.get(v); if (i === undefined) { i = points.length; at.set(v, i); points.push(vtx(m, v)); } return i; };
-        return { points, triangles: ts.map((t): [number, number, number] => [id(m.tri[3 * t]), id(m.tri[3 * t + 1]), id(m.tri[3 * t + 2])]) };
-    };
-    /** `kernel`: with the sampled triangles as a mesh patch, for the kernel's fitter. */
-    const patchOf = (ts: number[], limit = maxSample, kernel = KERNEL_FIT.on): Patch => {
-        const seen = new Set<number>();
-        for (const t of ts) for (let k = 0; k < 3; k++) seen.add(m.tri[3 * t + k]);
-        let vs = [...seen];
-        if (vs.length > limit) { const step = vs.length / limit; vs = Array.from({ length: limit }, (_, i) => vs[Math.floor(i * step)]); }
-        let sample = ts;
-        if (ts.length > limit) { const step = ts.length / limit; sample = Array.from({ length: limit }, (_, i) => ts[Math.floor(i * step)]); }
-        return {
-            points: vs.map((v) => vtx(m, v)),
-            normals: sample.map((t) => triNormal(top, t)),
-            centroids: sample.map((t): V3 => {
-                const a = vtx(m, m.tri[3 * t]), b = vtx(m, m.tri[3 * t + 1]), c = vtx(m, m.tri[3 * t + 2]);
-                return [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3];
-            }),
-            areas: sample.map((t) => top.area[t]),
-            ...(kernel ? { mesh: meshOf(sample) } : {}),
-        };
-    };
-    /**
-     * Fit on a sample, but measure the gap at every vertex, so large charts are held to it too.
-     * A quick fit (`refine` false) only ranks a candidate merge, so it takes the
-     * closed-form fit, not the kernel's refined one: tens of thousands of
-     * candidates by Levenberg–Marquardt took 5x the time (teapot 3.4 s to 18 s).
-     * Every chart that is kept is fitted by the kernel. Once the kernel's
-     * fitSurface has `objective: 'estimate'` (kernel issue 435), candidates take that.
-     */
-    const fitChart = (ts: number[], refine = true): Fit => {
-        const pt = patchOf(ts, maxSample, KERNEL_FIT.on && refine);
-        const f = fitDevelopable(pt, opts.gap, refine);
-        if (f.gap > opts.gap) return f;
-        // A chart that folds back on itself is no chart, whatever its gap.
-        if (misfacing(f.surface, pt) > (opts.misfacing ?? 1)) return { surface: f.surface, gap: Infinity };
-        const seen = new Set<number>();
-        for (const t of ts) for (let k = 0; k < 3; k++) seen.add(m.tri[3 * t + k]);
-        if (seen.size <= maxSample) return f;
-        let g = 0;
-        for (const v of seen) { g = Math.max(g, distanceTo(f.surface, vtx(m, v))); if (g > opts.gap) break; }
-        return { surface: f.surface, gap: g };
-    };
+    const setup: ChartSetup = { id: nextSetup++, top, gap: opts.gap, maxSample, misfacing: opts.misfacing ?? 1, kernelFit: KERNEL_FIT.on, minimax: MINIMAX.on };
+    const { work } = chartFitter(setup);
+    /** The answers to `jobs`, from whoever works the batch (in this thread, unless a pool takes it). */
+    function* ask(jobs: ChartJob[]): Generator<ChartBatch, ChartAnswer[], ChartAnswer[]> {
+        if (!jobs.length) return [];
+        return yield { setup, jobs, run: () => jobs.map(work) };
+    }
     const near: Set<number>[] = Array.from({ length: count }, () => new Set());
     for (let t = 0; t < nT; t++) for (const u of neighborsOf(t)) {
         const a = of[t], b = of[u];
@@ -184,32 +167,65 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
         }
         return all > 0 ? want / all : 0;
     };
-    const offer = (a: number, b: number): void => {
-        const g = fitChart(tris[a].concat(tris[b]), false).gap;
-        if (g <= 2 * opts.gap) heap.push([g + 2 * opts.gap * creaseShare(a, b), a, b, stamp[a] * 1e6 + stamp[b]]);
-    };
+    /** Queue pairs as candidate merges, ranked by their quick fit's gap (worked as one batch). */
+    function* offer(pairs: [number, number][]): Generator<ChartBatch, void, ChartAnswer[]> {
+        const gaps = yield* ask(pairs.map(([a, b]) => ({ op: 'offer', tris: tris[a].concat(tris[b]) })));
+        pairs.forEach(([a, b], i) => {
+            const g = gaps[i] as number;
+            if (g <= 2 * opts.gap) heap.push([g + 2 * opts.gap * creaseShare(a, b), a, b, stamp[a] * 1e6 + stamp[b]]);
+        });
+    }
     let charts = alive.filter(Boolean).length;
     opts.onMerge?.(charts, of);
-    for (let a = 0; a < count; a++) if (alive[a]) for (const b of near[a]) if (a < b && alive[b]) offer(a, b);
+    const first: [number, number][] = [];
+    for (let a = 0; a < count; a++) if (alive[a]) for (const b of near[a]) if (a < b && alive[b]) first.push([a, b]);
+    yield* offer(first);
+    // The pairs are taken in the heap's order, one at a time, as if popped one by one; but the full fits of the
+    // next few that share no chart are asked for together, so a pool can work them at once. Once a merge queues
+    // a pair, or one waiting on the heap would pop, before the rest, the rest go back on the heap (their answers
+    // kept): the merges are the same as one at a time.
+    const valid = (e: [number, number, number, number]): boolean => alive[e[1]] && alive[e[2]] && e[3] === stamp[e[1]] * 1e6 + stamp[e[2]];
+    const known = new Map<string, boolean>();
+    const keyOf = (e: [number, number, number, number]): string => `${e[1]},${e[2]},${e[3]}`;
     while (heap.size) {
-        const [, a, b, st] = heap.pop();
-        if (!alive[a] || !alive[b] || st !== stamp[a] * 1e6 + stamp[b]) continue;
-        // The union must also lie flat as one piece; if not, these two stay apart.
-        const union = tris[a].concat(tris[b]);
-        const f = fitChart(union);
-        if (f.gap > opts.gap || !liesFlat(top, union, f.surface)) continue;
-        // b joins a.
-        for (const t of tris[b]) of[t] = a;
-        tris[a] = tris[a].concat(tris[b]); tris[b] = []; alive[b] = false;
-        for (const c of near[b]) { if (c === a) continue; near[c].delete(b); near[c].add(a); near[a].add(c); }
-        near[a].delete(b); near[b].clear();
-        stamp[a]++;
-        for (const c of near[a]) if (alive[c]) offer(Math.min(a, c), Math.max(a, c));
-        if (opts.onMerge) opts.onMerge(--charts, of);
+        // A pair that shares a chart with one before it in the batch waits on the heap: that merge would make it stale.
+        const batch: [number, number, number, number][] = [], held: [number, number, number, number][] = [], used = new Set<number>();
+        while (heap.size && batch.length < AHEAD) {
+            const e = heap.pop();
+            if (!valid(e)) continue;
+            if (used.has(e[1]) || used.has(e[2])) { held.push(e); if (held.length >= 4 * AHEAD) break; continue; }
+            batch.push(e); used.add(e[1]); used.add(e[2]);
+        }
+        for (const e of held) heap.push(e);
+        const fresh = batch.filter((e) => !known.has(keyOf(e)));
+        const answers = yield* ask(fresh.map((e) => ({ op: 'merge', tris: tris[e[1]].concat(tris[e[2]]) })));
+        fresh.forEach((e, i) => known.set(keyOf(e), answers[i] as boolean));
+        for (let i = 0; i < batch.length; i++) {
+            const e = batch[i], [, a, b] = e;
+            if (!valid(e)) continue;
+            const ok = known.get(keyOf(e))!;
+            known.delete(keyOf(e));
+            if (ok) {
+                // b joins a.
+                for (const t of tris[b]) of[t] = a;
+                tris[a] = tris[a].concat(tris[b]); tris[b] = []; alive[b] = false;
+                for (const c of near[b]) { if (c === a) continue; near[c].delete(b); near[c].add(a); near[a].add(c); }
+                near[a].delete(b); near[b].clear();
+                stamp[a]++;
+                yield* offer([...near[a]].filter((c) => alive[c]).map((c): [number, number] => [Math.min(a, c), Math.max(a, c)]));
+                if (opts.onMerge) opts.onMerge(--charts, of);
+            }
+            const rest = batch.slice(i + 1).filter(valid);
+            if (!rest.length) break;
+            while (heap.size && !valid(heap.peek())) heap.pop();
+            if (heap.size && heap.peek()[0] <= rest[0][0]) { for (const x of rest) heap.push(x); break; }
+        }
     }
 
     // 3. Dissolve small charts into their neighbors.
-    const fit: (Fit | null)[] = tris.map((ts, c) => (alive[c] ? fitChart(ts) : null));
+    const live = tris.map((_, c) => c).filter((c) => alive[c]);
+    const fit: (Fit | null)[] = tris.map(() => null);
+    (yield* ask(live.map((c) => ({ op: 'fit', tris: tris[c] })))).forEach((f, i) => { fit[live[i]] = f as Fit; });
     const areaOf = (ts: number[]): number => ts.reduce((s, t) => s + top.area[t], 0);
     const near3 = (c: number, t: number): boolean => {
         const s = fit[c]!.surface;
@@ -238,14 +254,11 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
             if (to.size < tris[c].length) continue;
             const gain = new Map<number, number[]>();
             for (const [t, d] of to) { const g = gain.get(d); if (g) g.push(t); else gain.set(d, [t]); }
-            const refit = new Map<number, Fit>();
-            let ok = true;
-            for (const [d, ts] of gain) {
-                const f = fitChart(tris[d].concat(ts));
-                if (f.gap > opts.gap || !liesFlat(top, tris[d].concat(ts), f.surface)) { ok = false; break; }
-                refit.set(d, f);
-            }
-            if (!ok) continue;
+            // Every receiver, refit, must still be within the gap and lie flat.
+            const receivers = [...gain.keys()];
+            const refits = (yield* ask(receivers.map((d) => ({ op: 'refit', tris: tris[d].concat(gain.get(d)!) })))) as { fit: Fit; ok: boolean }[];
+            if (!refits.every((r) => r.ok)) continue;
+            const refit = new Map(receivers.map((d, i) => [d, refits[i].fit]));
             for (const [d, ts] of gain) { for (const t of ts) of[t] = d; tris[d] = tris[d].concat(ts); fit[d] = refit.get(d)!; }
             for (const e of near[c]) { near[e].delete(c); for (const f of near[c]) if (f !== e) { near[e].add(f); } }
             tris[c] = []; alive[c] = false; near[c].clear(); fit[c] = null;
@@ -293,19 +306,10 @@ export function developableCharts(top: MeshTopology, sharp: Regions, opts: Chart
     for (let c = 0; c < count; c++) if (alive[c] && tris[c].length) map[c] = n++;
     const out = new Int32Array(nT);
     for (let t = 0; t < nT; t++) out[t] = map[of[t]];
+    const kept = tris.map((_, c) => c).filter((c) => map[c] >= 0);
+    // The merge fits read a sample; each chart keeps whichever surface is closer over every vertex.
+    const finals = yield* ask(kept.map((c): ChartJob => ({ op: 'final', tris: tris[c], prior: fit[c]?.surface })));
     const fits: Fit[] = [];
-    for (let c = 0; c < count; c++) {
-        if (map[c] < 0) continue;
-        // The merge fits read a sample; keep whichever surface is closer over every vertex.
-        const all = patchOf(tris[c], Infinity), full = fitDevelopable(all, opts.gap);
-        let kept = full;
-        const s = fit[c]?.surface;
-        if (s && (full.gap > opts.gap || misfacing(full.surface, all) > (opts.misfacing ?? 1) || !liesFlat(top, tris[c], full.surface))) {
-            let g = 0;
-            for (const p of all.points) g = Math.max(g, distanceTo(s, p));
-            if (g <= Math.max(full.gap, opts.gap)) kept = { surface: s, gap: g };
-        }
-        fits[map[c]] = kept;
-    }
+    kept.forEach((c, i) => { fits[map[c]] = finals[i] as Fit; });
     return { of: out, count: n, fits };
 }

@@ -6,7 +6,8 @@
  * flaps on its seams, and the seams where a piece that wraps glues to
  * itself.
  */
-import { developableCharts } from './charts';
+import { developableChartsSteps, drive } from './charts';
+import type { ChartAnswer, ChartBatch } from './chartFit';
 import { developChart, type FlatPiece } from './develop';
 import { foldedNets, type FoldLine } from './nets';
 import { bendRadiusAt, projectTo, type Developable } from './developable';
@@ -157,7 +158,14 @@ function reflectSurface(pl: MirrorPlane, s: Developable): Developable {
  */
 export interface MirrorOptions { plane: MirrorPlane; straddle: boolean }
 
-export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: number; detail: number; flapDepth: number; fold?: number; room?: V2; straighten?: boolean; borders?: boolean; slit?: boolean; features?: number; minHinge?: number; mirror?: MirrorOptions; progress?: (stage: string, of?: Int32Array, count?: number, done?: number, total?: number, detail?: string) => void }): Fitted {
+export type FittedOptions = { gap: number; detail: number; flapDepth: number; fold?: number; room?: V2; straighten?: boolean; borders?: boolean; slit?: boolean; features?: number; minHinge?: number; mirror?: MirrorOptions; progress?: (stage: string, of?: Int32Array, count?: number, done?: number, total?: number, detail?: string) => void };
+
+export function fittedParts(top0: MeshTopology, sharp: Regions, opts: FittedOptions): Fitted {
+    return drive(fittedPartsSteps(top0, sharp, opts));
+}
+
+/** {@link fittedParts}, as a run that asks for its chart fits in batches (`charts.ts` `developableChartsSteps`). */
+export function* fittedPartsSteps(top0: MeshTopology, sharp: Regions, opts: FittedOptions): Generator<ChartBatch, Fitted, ChartAnswer[]> {
     const say = opts.progress ?? ((): void => undefined);
     // Feature curves: a seam along a valley is wanted, along a ridge half as much. Charts grow up to them and
     // their borders settle into them.
@@ -166,7 +174,7 @@ export function fittedParts(top0: MeshTopology, sharp: Regions, opts: { gap: num
     const seamCost = crease && Float64Array.from(crease, (w) => 1 - w);
     say('Fitting developable charts');
     let seeds = 0;
-    const charts = developableCharts(top0, sharp, { gap: opts.gap, crease, onMerge: (n, of) => {
+    const charts = yield* developableChartsSteps(top0, sharp, { gap: opts.gap, crease, onMerge: (n, of) => {
         seeds ||= n;
         say('Fitting developable charts', of, -1, seeds - n, seeds, `${n} charts from ${seeds} seeds`);
     } });

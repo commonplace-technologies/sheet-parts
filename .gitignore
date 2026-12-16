@@ -2,3 +2,4 @@ node_modules/
 dist/
 corpus/models/
 corpus/out/
+corpus/*.bundle.mjs
