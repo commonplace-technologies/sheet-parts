@@ -4,7 +4,7 @@
  * by the kernel's `unfold`, which says whether the flat part is exact. The
  * kernel's own triangles of the face come back for the Parts view.
  */
-import { kernelLog, kernelPieceNow, kernelReady, type KernelCorners } from './kernelBridge';
+import { fitRigid, kernelLog, kernelPieceNow, kernelReady, type KernelCorners } from './kernelBridge';
 export { kernelReady };
 import type { NetMember } from './fitted';
 import type { V2, V3 } from './vec';
@@ -120,18 +120,30 @@ export function kernelPart(q: PartResult, top: MeshTopology, index?: number): Ke
     return r;
 }
 
+/** Whether a flat loop is a line, or as near as no matter: on average under 0.01 mm wide. */
+export function edgeOn(l: V2[]): boolean {
+    let a = 0, per = 0;
+    for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; a += p[0] * q[1] - q[0] * p[1]; per += Math.hypot(q[0] - p[0], q[1] - p[1]); }
+    return Math.abs(a / 2) <= 0.005 * per;
+}
+
 function build(q: PartResult, top: MeshTopology): KernelCut {
     if (!q.flat || !q.surface) throw new Error('no flat');
     const no = (reason: string): KernelCut => ({ info: { exact: false, strain: 0, area: 0, strips: 0, reason } });
     const holeLoops = (q.holeVerts ?? []).map((h) => h.map((v) => vtx(top.mesh, v)));
-    const pieces: NetMember[] = q.members ?? [{ surface: q.surface, loop: q.outline.points.map((p) => p.p), flat: q.flat, holes: holeLoops }];
+    const edge: NetMember[] = [];
+    const pieces: NetMember[] = q.members?.slice() ?? [{ surface: q.surface, loop: q.outline.points.map((p) => p.p), flat: q.flat, holes: holeLoops }];
     try {
         let exact = true, strain = 0, a = 0, strips = 0;
         const tris: Float32Array[] = [];
         // Each piece's corners as the kernel laid them, on the piece's own flat (sheet-parts' development of it).
         const laid: KernelCorners[] = [];
-        for (const m of pieces) {
+        for (let j = 0; j < pieces.length; j++) {
+            const m = pieces[j];
             const r = kernelPieceNow(m.loop, m.flat, m.surface, 0.001, true, m.holes, m.flat, q.members ? undefined : q.holes);
+            // A net's piece that lies flat as no more than a line (a facet seen edge-on by a surface within the gap of it) has no
+            // paper to build: where the kernel cannot lay it flat, it is left out, and its neighbours place its corners.
+            if (!r.ok && q.members && pieces.length > 1 && edgeOn(m.flat)) { edge.push(m); pieces.splice(j--, 1); continue; }
             if (!r.ok) return no(pieces.length > 1 ? `a piece of its net: ${r.reason}` : r.reason);
             exact &&= r.piece.exact; strain = Math.max(strain, r.piece.strain); strips += r.piece.strips;
             a += r.piece.area;
@@ -146,10 +158,19 @@ function build(q: PartResult, top: MeshTopology): KernelCut {
             c.holes.forEach((h, hi) => h.forEach((x, i) => add(m.holes[hi][i], x && move(x))));
         };
         // Each piece where sheet-parts laid it in the part (a net's pieces by their place in the net).
-        pieces.forEach((m, j) => {
-            const f = m.place;
-            placeAll(m, laid[j], f ? ([x0, y]) => { const x = f.m ? -x0 : x0; return [f.c * x - f.s * y + f.t[0], f.s * x + f.c * y + f.t[1]]; } : (p) => p);
-        });
+        const placeOf = (m: NetMember) => { const f = m.place; return f ? ([x0, y]: V2): V2 => { const x = f.m ? -x0 : x0; return [f.c * x - f.s * y + f.t[0], f.s * x + f.c * y + f.t[1]]; } : (p: V2): V2 => p; };
+        pieces.forEach((m, j) => placeAll(m, laid[j], placeOf(m)));
+        // An edge-on piece's own corners: carried, with it, by the kernel's places of its corners its neighbours share.
+        for (const m of edge) {
+            const own = m.flat.map(placeOf(m)), from: V2[] = [], to: V2[] = [];
+            m.loop.forEach((p, i) => {
+                const c = at.get(key(p));
+                if (c) { from.push(own[i]); to.push(c.reduce((b, x) => (Math.hypot(x[0] - own[i][0], x[1] - own[i][1]) < Math.hypot(b[0] - own[i][0], b[1] - own[i][1]) ? x : b))); }
+            });
+            if (!from.length) continue;
+            const move = fitRigid(from, to);
+            m.loop.forEach((p, i) => { if (!at.has(key(p))) add(p, move(own[i])); });
+        }
         // A net's folds: the band where the folded paper meets across its pieces' surfaces.
         if (pieces.length > 1) tris.push(...foldBands(pieces, tris));
         const all = new Float32Array(tris.reduce((n, t) => n + t.length, 0));

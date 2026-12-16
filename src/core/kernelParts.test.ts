@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { run, DEFAULTS } from './pipeline';
-import { foldBands, kernelParts } from './kernelParts';
+import { edgeOn, foldBands, kernelParts } from './kernelParts';
 import type { NetMember } from './fitted';
 import type { Developable } from './developable';
 import type { V2, V3 } from './vec';
@@ -43,4 +43,12 @@ describe('foldBands', () => {
         for (let j = 0; j < bands[0].length; j += 3) pts.add([bands[0][j], bands[0][j + 1], bands[0][j + 2]].join(','));
         expect([...pts].sort()).toEqual(['10,0,0', '10,0,1', '10,10,0', '10,10,1']);
     });
+});
+
+describe('edgeOn', () => {
+    it('a piece flat as a line is edge-on', () => {
+        expect(edgeOn([[11.03, 1.10], [16.59, 1.09], [11.03, 1.10]])).toBe(true);
+        expect(edgeOn([[0, 0], [10, 0], [20, 0.001]])).toBe(true);
+    });
+    it('a thin but real strip is not', () => expect(edgeOn([[0, 0], [10, 0], [10, 0.5], [0, 0.5]])).toBe(false));
 });
