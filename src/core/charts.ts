@@ -181,15 +181,22 @@ export function* developableChartsSteps(top: MeshTopology, sharp: Regions, opts:
     for (let a = 0; a < count; a++) if (alive[a]) for (const b of near[a]) if (a < b && alive[b]) first.push([a, b]);
     yield* offer(first);
     // The pairs are taken in the heap's order, one at a time, as if popped one by one; but the full fits of the
-    // next few are asked for together, so a pool can work them at once. A pair a merge before it has changed
-    // is skipped (as it would be popped stale), and once a merge queues a pair that would pop before the rest,
-    // the rest go back on the heap (their answers kept): the merges are the same as one at a time.
+    // next few that share no chart are asked for together, so a pool can work them at once. Once a merge queues
+    // a pair, or one waiting on the heap would pop, before the rest, the rest go back on the heap (their answers
+    // kept): the merges are the same as one at a time.
     const valid = (e: [number, number, number, number]): boolean => alive[e[1]] && alive[e[2]] && e[3] === stamp[e[1]] * 1e6 + stamp[e[2]];
     const known = new Map<string, boolean>();
     const keyOf = (e: [number, number, number, number]): string => `${e[1]},${e[2]},${e[3]}`;
     while (heap.size) {
-        const batch: [number, number, number, number][] = [];
-        while (heap.size && batch.length < AHEAD) { const e = heap.pop(); if (valid(e)) batch.push(e); }
+        // A pair that shares a chart with one before it in the batch waits on the heap: that merge would make it stale.
+        const batch: [number, number, number, number][] = [], held: [number, number, number, number][] = [], used = new Set<number>();
+        while (heap.size && batch.length < AHEAD) {
+            const e = heap.pop();
+            if (!valid(e)) continue;
+            if (used.has(e[1]) || used.has(e[2])) { held.push(e); if (held.length >= 4 * AHEAD) break; continue; }
+            batch.push(e); used.add(e[1]); used.add(e[2]);
+        }
+        for (const e of held) heap.push(e);
         const fresh = batch.filter((e) => !known.has(keyOf(e)));
         const answers = yield* ask(fresh.map((e) => ({ op: 'merge', tris: tris[e[1]].concat(tris[e[2]]) })));
         fresh.forEach((e, i) => known.set(keyOf(e), answers[i] as boolean));
