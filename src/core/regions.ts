@@ -182,16 +182,69 @@ export function splitRegion(top: MeshTopology, regions: Regions, r: number): Reg
  * small steps; this keeps them from becoming parts of their own.
  */
 export function mergeSmall(top: MeshTopology, regions: Regions, minShare: number): Regions {
-    const of = Int32Array.from(regions.of);
     let total = 0;
     for (let t = 0; t < top.nT; t++) total += top.area[t];
+    return mergeWhere(top, regions, (r, area) => area[r] < minShare * total);
+}
+
+/**
+ * Fold regions narrower than `width` into a neighbor (as `mergeSmall`): a region
+ * none of whose points lies farther than `width` / 2 from its border, so slivers,
+ * fillet bands and degenerate triangles go, but a small facet as wide as the
+ * gap stays a region of its own (the fitted method keeps its creases).
+ */
+export function mergeNarrow(top: MeshTopology, regions: Regions, width: number): Regions {
+    const half = width / 2, P = top.mesh.pos, T = top.mesh.tri;
+    return mergeWhere(top, regions, (r, area, border, of) => {
+        // A region no point of which is more than w/2 from its border has area at most border × w/2.
+        if (area[r] > border[r] * half) return false;
+        const segs: number[] = [], pts: number[] = [];
+        for (let t = 0; t < top.nT; t++) {
+            if (of[t] !== r) continue;
+            for (let k = 0; k < 3; k++) {
+                const tw = top.twin[3 * t + k];
+                if (tw < 0 || of[Math.floor(tw / 3)] !== r) segs.push(T[3 * t + k], T[3 * t + (k + 1) % 3]);
+                pts.push(P[3 * T[3 * t + k]], P[3 * T[3 * t + k] + 1], P[3 * T[3 * t + k] + 2]);
+            }
+            pts.push(...[0, 1, 2].map((j) => (P[3 * T[3 * t] + j] + P[3 * T[3 * t + 1] + j] + P[3 * T[3 * t + 2] + j]) / 3));
+        }
+        if (!segs.length) return false;
+        const h2 = half * half;
+        for (let i = 0; i < pts.length; i += 3) {
+            let near = false;
+            for (let s = 0; s < segs.length && !near; s += 2) {
+                const a = 3 * segs[s], b = 3 * segs[s + 1];
+                const dx = P[b] - P[a], dy = P[b + 1] - P[a + 1], dz = P[b + 2] - P[a + 2];
+                const px = pts[i] - P[a], py = pts[i + 1] - P[a + 1], pz = pts[i + 2] - P[a + 2];
+                const ll = dx * dx + dy * dy + dz * dz;
+                const u = ll > 0 ? Math.max(0, Math.min(1, (px * dx + py * dy + pz * dz) / ll)) : 0;
+                const ex = px - u * dx, ey = py - u * dy, ez = pz - u * dz;
+                near = ex * ex + ey * ey + ez * ez <= h2;
+            }
+            if (!near) return false;
+        }
+        return true;
+    });
+}
+
+/** Fold each region `merge` picks (smallest first) into the neighbor it shares the longest border with, until none is left. */
+function mergeWhere(top: MeshTopology, regions: Regions, merge: (r: number, area: Float64Array, border: Float64Array, of: Int32Array) => boolean): Regions {
+    const of = Int32Array.from(regions.of);
+    const P = top.mesh.pos, T = top.mesh.tri;
+    const edgeLen = (t: number, k: number): number => {
+        const a = T[3 * t + k], b = T[3 * t + (k + 1) % 3];
+        return Math.hypot(P[3 * a] - P[3 * b], P[3 * a + 1] - P[3 * b + 1], P[3 * a + 2] - P[3 * b + 2]);
+    };
     for (let pass = 0; pass < 8; pass++) {
-        const area = new Float64Array(regions.count), count = new Int32Array(regions.count);
-        for (let t = 0; t < top.nT; t++) { area[of[t]] += top.area[t]; count[of[t]]++; }
+        const area = new Float64Array(regions.count), count = new Int32Array(regions.count), border = new Float64Array(regions.count);
+        for (let t = 0; t < top.nT; t++) {
+            area[of[t]] += top.area[t]; count[of[t]]++;
+            for (let k = 0; k < 3; k++) { const tw = top.twin[3 * t + k]; if (tw < 0 || of[Math.floor(tw / 3)] !== of[t]) border[of[t]] += edgeLen(t, k); }
+        }
         let changed = false;
         const order = [...area.keys()].filter((r) => count[r] > 0).sort((a, b) => area[a] - area[b]);
         for (const r of order) {
-            if (count[r] === 0 || area[r] >= minShare * total) continue;
+            if (count[r] === 0 || !merge(r, area, border, of)) continue;
             const shared = new Map<number, number>();
             for (let t = 0; t < top.nT; t++) {
                 if (of[t] !== r) continue;
@@ -200,12 +253,10 @@ export function mergeSmall(top: MeshTopology, regions: Regions, minShare: number
                     if (tw < 0) continue;
                     const s = of[Math.floor(tw / 3)];
                     if (s === r) continue;
-                    const a = top.mesh.tri[3 * t + k], b = top.mesh.tri[3 * t + (k + 1) % 3];
-                    const l = Math.hypot(top.mesh.pos[3 * a] - top.mesh.pos[3 * b], top.mesh.pos[3 * a + 1] - top.mesh.pos[3 * b + 1], top.mesh.pos[3 * a + 2] - top.mesh.pos[3 * b + 2]);
-                    shared.set(s, (shared.get(s) ?? 0) + l);
+                    shared.set(s, (shared.get(s) ?? 0) + edgeLen(t, k));
                 }
             }
-            let to = -1, most = 0;
+            let to = -1, most = -1;
             for (const [s, l] of shared) if (l > most) { most = l; to = s; }
             if (to < 0) continue;
             for (let t = 0; t < top.nT; t++) if (of[t] === r) of[t] = to;

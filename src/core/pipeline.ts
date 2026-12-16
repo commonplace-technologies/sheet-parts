@@ -16,7 +16,7 @@ import { packSheets, type Sheets } from './layout';
 import { bounds, topology, type MeshTopology, type TriMesh } from './mesh';
 import { buildOutlines, type Outlines, type RegionOutline } from './outline';
 import { spanPolygon, MAX_POINTS, type Patch } from './patch';
-import { colorRegions, mergeSmall, refineRegions, sharpRegions, splitRegion, type Regions } from './regions';
+import { colorRegions, mergeNarrow, mergeSmall, refineRegions, sharpRegions, splitRegion, type Regions } from './regions';
 import { selfCrossings, signedArea, unfoldPatch, type Fold } from './unfold';
 import type { SheetPart } from './export';
 import { len, pointTriangleDistance, type V2, type V3 } from './vec';
@@ -176,7 +176,9 @@ export function run(input: TriMesh, p: Params, kernel?: KernelBuild, onProgress?
     const top = topology(mesh);
     const diag = len(bounds(mesh).size);
     say({ stage: 'Splitting at sharp edges' });
-    const sharp = mergeSmall(top, sharpRegions(top, p.sharpDeg), 0.004);
+    // Fitted: only regions narrower than the gap merge, so small flat facets keep their creases (a polycube's faces are each
+    // a small share of the surface, and merging by share let charts wrap cylinders round its square corners).
+    const sharp = p.method === 'fitted' ? mergeNarrow(top, sharpRegions(top, p.sharpDeg), p.fitGap) : mergeSmall(top, sharpRegions(top, p.sharpDeg), 0.004);
     say({ stage: 'Splitting at sharp edges', tint: tint(sharp.of, sharp.count) });
     if (p.method === 'fitted') return runFitted();
     say({ stage: 'Refining regions' });
@@ -236,7 +238,7 @@ export function run(input: TriMesh, p: Params, kernel?: KernelBuild, onProgress?
             mirror = { ...m, used: m.p95 <= (p.mirrorTol ?? 1) };
             if (mirror.used) {
                 ftop = topology(halfMesh(mesh, m, 1e-5 * diag));
-                fsharp = mergeSmall(ftop, sharpRegions(ftop, p.sharpDeg), 0.008);
+                fsharp = mergeNarrow(ftop, sharpRegions(ftop, p.sharpDeg), p.fitGap);
             }
         }
         // Charts on the input's own triangles tint the model as they settle (not on a mirrored half: its triangles are not the input's).
