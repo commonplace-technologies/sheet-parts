@@ -8,14 +8,32 @@
  * model tinted by its regions, each part as the kernel builds it, and every
  * call made into the kernel (`kernelBridge.ts` `kernelLog`).
  */
-import { run, type Params } from './core/pipeline';
+import { runSteps, type Params } from './core/pipeline';
+import { ChartPool } from './core/chartPool';
 import type { TriMesh } from './core/mesh';
 import type { KernelCall, Progress } from './core/progress';
 
 const post = (m: unknown, transfer: Transferable[] = []): void => (self as unknown as Worker).postMessage(m, transfer);
 
-self.onmessage = async (e: MessageEvent<{ id: number; mesh: TriMesh; params: Params }>) => {
-    const { id, mesh, params } = e.data;
+/**
+ * Chart fits are shared with a pool of workers, one per core beyond the page's and this one's
+ * (at most 11), made on the first fitted run and kept. The parts are the same with or without it;
+ * `?workers=0` on the page's address runs every fit here, for comparing.
+ */
+let pool: ChartPool | undefined;
+const poolFor = (asked?: number): ChartPool => {
+    if (!pool) {
+        const size = asked ?? Math.max(0, Math.min(11, (navigator.hardwareConcurrency || 2) - 2));
+        pool = new ChartPool(() => {
+            const w = new Worker(new URL('./chartWorker.ts', import.meta.url), { type: 'module' });
+            return { post: (m) => w.postMessage(m), listen: (on) => { w.onmessage = (e) => on(e.data); }, terminate: () => w.terminate() };
+        }, size);
+    }
+    return pool;
+};
+
+self.onmessage = async (e: MessageEvent<{ id: number; mesh: TriMesh; params: Params; workers?: number }>) => {
+    const { id, mesh, params, workers } = e.data;
     // Kernel calls and plain stage steps go out at most every 50 ms; a new stage, a tint or a built part at once.
     // Times go out on the worker's clock, from the start of the run.
     const t0 = performance.now();
@@ -47,7 +65,7 @@ self.onmessage = async (e: MessageEvent<{ id: number; mesh: TriMesh; params: Par
             await k.kernelReady();
             build = k.kernelPart;
         }
-        result = run(mesh, params, build, onProgress);
+        result = await poolFor(workers).drive(runSteps(mesh, params, build, onProgress));
         flush();
         kernelMs = result.parts.reduce((t, q) => t + (q.kernel?.ms ?? 0), 0);
         post({ id, result });

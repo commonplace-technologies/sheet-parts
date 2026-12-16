@@ -243,6 +243,8 @@ const mm = (x: number): string => (x >= 100 ? x.toFixed(0) : x.toFixed(1));
  * running replaces the worker, which stops the stale run.
  */
 let worker: Worker | null = null;
+/** `?workers=N` on the address: chart fits shared with N workers (0: all in the pipeline worker); default one per spare core. */
+const WORKERS = ((w) => (w !== null && /^\d+$/.test(w) ? Number(w) : undefined))(new URLSearchParams(location.search).get('workers'));
 let busy = false;
 let request = 0;
 function newWorker(): Worker {
@@ -269,7 +271,7 @@ function compute(): void {
     const p = params();
     runLog.run(`${meshName}, ${p.method === 'fitted' ? 'fitted' : 'triangulated'} parts, ${mesh.tri.length / 3} triangles`);
     running(true);
-    worker.postMessage({ id: ++request, mesh: { pos: mesh.pos, tri: mesh.tri }, params: p });
+    worker.postMessage({ id: ++request, mesh: { pos: mesh.pos, tri: mesh.tri }, params: p, workers: WORKERS });
 }
 
 /**
