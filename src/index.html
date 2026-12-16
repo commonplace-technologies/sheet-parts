@@ -103,7 +103,8 @@
           <section class="house-panel-section">
             <div class="house-panel-section-header"><span class="house-panel-title">Joins and sheets</span></div>
             <div class="house-panel-section-body">
-              <label class="house-field"><span class="house-control-label">Glue flap depth</span>
+              <label class="house-checkbox house-checkbox--compact" id="flaps-field" title="A glue flap on one side of each seam. Off: parts are cut to their outlines alone, to join with tape, stitching or edge glue."><input type="checkbox" id="flaps" checked><span class="house-checkbox-box"></span><span>Glue flaps</span></label>
+              <label class="house-field" id="flap-field"><span class="house-control-label">Glue flap depth</span>
                 <span class="house-slider-row"><input id="flap" class="house-slider" type="range" min="0" max="30" step="1" value="8"><output class="house-slider-readout" for="flap" id="flap-out">8 mm</output></span></label>
               <label class="house-labeled-row"><span class="house-control-label">Material</span><span class="house-select house-select--compact house-labeled-row-control"><select id="material" class="house-input house-input--compact" title="What the parts are cut from: it sets the sheet, the kerf, and the tightest bend the parts are checked against."><option value="">None: choose a sheet</option></select></span></label>
               <p class="house-field-hint" id="material-note" hidden></p>

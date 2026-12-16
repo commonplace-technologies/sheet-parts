@@ -75,6 +75,8 @@ for (const [id, fmt] of sliders) {
     input.addEventListener('input', () => { out.value = fmt(Number(input.value)); schedule(); });
 }
 $('up').addEventListener('change', () => { orient(); fitNext = true; schedule(); });
+// Glue flaps off: the depth slider has nothing to set.
+$('flaps').addEventListener('change', () => { $<HTMLInputElement>('flap').disabled = !$<HTMLInputElement>('flaps').checked; });
 function orient(): void { mesh = source && ($<HTMLSelectElement>('up').value === 'y' ? yUpToZUp(source) : source); }
 // Material: it fixes the sheet and the kerf, and parts are checked against its tightest bend.
 const materialSelect = $<HTMLSelectElement>('material'), sheetSelect = $<HTMLSelectElement>('sheet');
@@ -92,7 +94,7 @@ materialSelect.addEventListener('change', () => {
     }
     schedule();
 });
-for (const id of ['units', 'sheet', 'autosplit', 'fold', 'kernelfit', 'mirror']) $(id).addEventListener('change', () => {
+for (const id of ['units', 'sheet', 'autosplit', 'fold', 'kernelfit', 'mirror', 'flaps']) $(id).addEventListener('change', () => {
     fitNext = id === 'units';
     if (id === 'units') { scale = 1; fitGapToSize(); }
     if (id === 'fold') methodControls();
@@ -147,7 +149,7 @@ function params(): Params {
         // Detail 0 thins outlines to 2% of the model's size, 1 to 0.05%.
         detail: 0.02 * Math.pow(0.025, detail),
         maxPoints: 40 + Math.round(50 * detail),
-        flapDepth: Number($<HTMLInputElement>('flap').value),
+        flapDepth: $<HTMLInputElement>('flaps').checked ? Number($<HTMLInputElement>('flap').value) : 0,
         sheetW: w, sheetH: h,
         // Parts stand at least two kerfs apart, so each keeps its own edge.
         gap: Math.max(DEFAULTS.gap, 2000 * (material()?.kerf ?? 0)),
