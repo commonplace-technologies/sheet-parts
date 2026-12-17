@@ -94,7 +94,7 @@ materialSelect.addEventListener('change', () => {
     }
     schedule();
 });
-for (const id of ['units', 'sheet', 'autosplit', 'fold', 'kernelfit', 'mirror', 'flaps']) $(id).addEventListener('change', () => {
+for (const id of ['units', 'sheet', 'autosplit', 'fold', 'kernelfit', 'fast', 'mirror', 'flaps']) $(id).addEventListener('change', () => {
     fitNext = id === 'units';
     if (id === 'units') { scale = 1; fitGapToSize(); }
     if (id === 'fold') methodControls();
@@ -130,6 +130,7 @@ function methodControls(): void {
     $('fitgap-field').hidden = !fitted;
     $('fold-field').hidden = !fitted;
     $('kernelfit-field').hidden = !fitted;
+    $('fast-field').hidden = !fitted;
     $('crease-field').hidden = !fitted;
     $('hinge-field').hidden = !fitted || !$<HTMLInputElement>('fold').checked;
     $('mirror-field').hidden = !fitted;
@@ -158,6 +159,7 @@ function params(): Params {
         fitGap: Number($<HTMLInputElement>('fitgap').value),
         fitFeatures: Number($<HTMLInputElement>('crease').value),
         fitKernel: $<HTMLInputElement>('kernelfit').checked,
+        fitFast: $<HTMLInputElement>('fast').checked,
         fitFold: $<HTMLInputElement>('fold').checked ? 0.5 : 0,
         fitHinge: Number($<HTMLInputElement>('hinge').value) / 100,
         mirror: $<HTMLInputElement>('mirror').checked ? 'straddle' : 'off',

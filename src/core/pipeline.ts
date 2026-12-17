@@ -10,6 +10,7 @@ import { drive } from './charts';
 import type { ChartAnswer, ChartBatch } from './chartFit';
 import { findMirror, halfMesh, type Mirror, type MirrorPlane } from './symmetry';
 import { narrowerThan } from './narrow';
+import { simplify } from './simplify';
 import type { Developable } from './developable';
 import type { KernelPartInfo } from './kernelParts';
 import type { OnProgress } from './progress';
@@ -55,6 +56,12 @@ export interface Params {
     fitGap: number;
     /** Fit planes, cylinders and cones with the Commonplace kernel's fitter (kernel-stl `fitSurface`) instead of ours. */
     fitKernel?: boolean;
+    /**
+     * Fitted method: fit a simplified copy of the model (`simplify.ts`: the surface moves at most an eighth of the gap,
+     * no edge longer than three gaps), at the gap less how far it moved. On 15 corpus models: about 3x faster, 542 parts
+     * against 539 (the new triangles change the greedy merge order; counts move a few either way per model). Off by default.
+     */
+    fitFast?: boolean;
     /** Fitted method: cut seams straight through the triangles they cross, where both sides stay within the gap. */
     fitStraight: boolean;
     /** Fitted method: relabel chart borders to be as short as the gap allows (`borders.ts`). */
@@ -238,13 +245,24 @@ export function* runSteps(input: TriMesh, p: Params, kernel?: KernelBuild, onPro
 
     function* runFitted(): Generator<ChartBatch, Result, ChartAnswer[]> {
         KERNEL_FIT.on = !!p.fitKernel;
+        let fmesh = mesh, ftop = top, fsharp = sharp, gap = p.fitGap, mirror: Result['mirror'];
+        // Fast: fit a simplified copy, at the gap less the farthest any corner of the model is from it.
+        if (p.fitFast) {
+            say({ stage: 'Simplifying the model' });
+            const s = simplify(mesh, { maxDeviation: p.fitGap / 8, maxEdge: 3 * p.fitGap, sharpDeg: p.sharpDeg });
+            if (s.deviation < p.fitGap / 2 && s.mesh.tri.length < 0.8 * mesh.tri.length) {
+                fmesh = s.mesh; gap = p.fitGap - s.deviation;
+                ftop = topology(fmesh);
+                fsharp = mergeNarrow(ftop, sharpRegions(ftop, p.sharpDeg), p.fitGap);
+                say({ stage: 'Simplifying the model', detail: `${mesh.tri.length / 3} → ${fmesh.tri.length / 3} triangles, moved at most ${s.deviation.toFixed(2)}` });
+            }
+        }
         // Mirroring: fit one half of the model, if it is symmetric enough, and mirror the result.
-        let ftop = top, fsharp = sharp, mirror: Result['mirror'];
         if (p.mirror && p.mirror !== 'off') {
-            const m = findMirror(mesh);
+            const m = findMirror(fmesh);
             mirror = { ...m, used: m.p95 <= (p.mirrorTol ?? 1) };
             if (mirror.used) {
-                ftop = topology(halfMesh(mesh, m, 1e-5 * diag));
+                ftop = topology(halfMesh(fmesh, m, 1e-5 * diag));
                 fsharp = mergeNarrow(ftop, sharpRegions(ftop, p.sharpDeg), p.fitGap);
             }
         }
@@ -257,7 +275,7 @@ export function* runSteps(input: TriMesh, p: Params, kernel?: KernelBuild, onPro
             if (wantTint) { tinted = now; tintStage = stage; }
             say({ stage, done, total, detail, ...(wantTint ? { tint: tint(of!, count !== undefined && count >= 0 ? count : of!.reduce((m, x) => Math.max(m, x), -1) + 1) } : {}) });
         };
-        const f = yield* fittedPartsSteps(ftop, fsharp, { progress, mirror: mirror?.used ? { plane: mirror, straddle: p.mirror === 'straddle' } : undefined, gap: p.fitGap, detail: p.detail * diag, flapDepth: p.flapDepth, fold: p.fitFold, straighten: p.fitStraight, borders: p.fitBorders, slit: p.fitSlit, features: p.fitFeatures, minHinge: p.fitHinge * diag,
+        const f = yield* fittedPartsSteps(ftop, fsharp, { progress, mirror: mirror?.used ? { plane: mirror, straddle: p.mirror === 'straddle' } : undefined, gap, detail: p.detail * diag, flapDepth: p.flapDepth, fold: p.fitFold, straighten: p.fitStraight, borders: p.fitBorders, slit: p.fitSlit, features: p.fitFeatures, minHinge: p.fitHinge * diag,
             room: [p.sheetW - 2 * p.margin - 2 * p.flapDepth, p.sheetH - 2 * p.margin - 2 * p.flapDepth] });
         // Kept parts keep their order and go first (left-off parts last), so the n-th kept part is part n in the table.
         let kept = 0;
