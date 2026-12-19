@@ -82,8 +82,10 @@ export function chartFitter(s: ChartSetup): ChartFitter {
      * A quick fit (`refine` false) only ranks a candidate merge, so it takes the
      * closed-form fit, not the kernel's refined one: tens of thousands of
      * candidates by Levenberg–Marquardt took 5x the time (teapot 3.4 s to 18 s).
-     * Every chart that is kept is fitted by the kernel. Once the kernel's
-     * fitSurface has `objective: 'estimate'` (kernel issue 435), candidates take that.
+     * Every chart that is kept is fitted by the kernel. The kernel's own
+     * estimate (`objective: 'estimate'`, kernel 0.1.6) was measured for
+     * candidates on the 20-model corpus: 573 parts against 565, and 25% more
+     * time, so candidates stay with the closed-form fit here.
      */
     const fitChart = (ts: number[], refine = true): Fit => {
         // The fit switches are module state: a worker's copy of the module takes the setup's.

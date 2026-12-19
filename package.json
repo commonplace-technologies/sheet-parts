@@ -21,9 +21,9 @@
     "corpus:speed": "esbuild corpus/speedWorker.ts --bundle --platform=node --format=esm --outfile=corpus/speedWorker.bundle.mjs --log-level=warning && esbuild corpus/speed.ts --bundle --platform=node --format=esm --outfile=corpus/speed.bundle.mjs --log-level=warning && node corpus/speed.bundle.mjs"
   },
   "dependencies": {
-    "@commonplace-technologies/kernel": "0.1.5",
-    "@commonplace-technologies/kernel-dxf": "0.1.5",
-    "@commonplace-technologies/kernel-stl": "0.1.5",
+    "@commonplace-technologies/kernel": "0.1.6",
+    "@commonplace-technologies/kernel-dxf": "0.1.6",
+    "@commonplace-technologies/kernel-stl": "0.1.6",
     "three": "^0.181.2",
     "three-stdlib": "^2.36.1"
   },

@@ -397,7 +397,7 @@ function fromKernel(f: FittedSurface): Developable | null {
 function toKernel(s: Developable): FittedSurface {
     if (s.kind === 'plane') { const u = unit(cross(s.normal, Math.abs(s.normal[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])); const o: V3 = [s.normal[0] * s.d, s.normal[1] * s.d, s.normal[2] * s.d]; return { kind: 'plane', origin: o, normal: s.normal, uAxis: u, vAxis: cross(s.normal, u) }; }
     if (s.kind === 'cylinder') return { kind: 'cylinder', origin: s.center, axis: s.axis, radius: s.radius };
-    return { kind: 'cone', apex: s.apex, axis: s.axis, halfAngle: s.halfAngle };
+    return { kind: 'cone', apex: s.apex, axis: s.axis, halfAngle: s.halfAngle, halfAngleDegrees: (s.halfAngle * 180) / Math.PI };
 }
 
 /** {@link fitDevelopable} by the kernel's fitter: the best of plane, cylinder and cone by least squares, and its minimax fit when just over the target. */

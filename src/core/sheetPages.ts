@@ -30,8 +30,8 @@ export function sheetPages(parts: SheetPart[], sheets: Sheets): KernelPage[] {
             for (const [layer, segs] of [['score', part.score], ['valley', part.valley], ['mountain', part.mountain]] as const) {
                 for (const [a, b] of segs) lines.push({ layer, points: [t(a), t(b)] });
             }
-            texts.push({ kind: 'part', text: part.label, at: t(part.labelAt), size: part.labelHeight, angle: 0 });
-            for (const l of part.seamLabels ?? []) texts.push({ kind: 'edge-id', text: l.text, at: t(l.at), size: l.height, angle: (sheetAngle(l, pl) * Math.PI) / 180 });
+            texts.push({ kind: 'part', text: part.label, at: t(part.labelAt), size: part.labelHeight, degrees: 0, angle: 0 });
+            for (const l of part.seamLabels ?? []) texts.push({ kind: 'edge-id', text: l.text, at: t(l.at), size: l.height, degrees: sheetAngle(l, pl), angle: (sheetAngle(l, pl) * Math.PI) / 180 });
         }
         pages.push({ index: s, width: W, height: H, lines, texts, fills: [], regions: [] } as unknown as KernelPage);
     }
