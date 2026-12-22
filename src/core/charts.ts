@@ -46,6 +46,16 @@ export interface ChartOptions {
     crease?: Float64Array;
     /** Called as charts merge: how many there are now, and each triangle's chart. */
     onMerge?: (charts: number, of: Int32Array) => void;
+    /** Experiment: seed of a random factor on merge costs (0: none). */
+    noise?: number;
+    /** Experiment: return the charts after merging and dissolving, as candidate triangle sets. */
+    raw?: boolean;
+}
+
+/** A small seeded random generator (mulberry32). */
+function rng(seed: number): () => number {
+    let a = seed >>> 0;
+    return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
 /** A min-heap of [cost, a, b, stamp]. */
@@ -77,6 +87,8 @@ class Heap {
 /** How many pairs' full fits a merge asks for at once. Bigger keeps more workers busy, and wastes more fits a merge makes stale. */
 const AHEAD = 8;
 let nextSetup = 0;
+// eslint-disable-next-line
+const await_fs = (): any => (globalThis as any).__fs;
 
 /** {@link developableChartsSteps}, with every fit worked in this thread. */
 export function developableCharts(top: MeshTopology, sharp: Regions, opts: ChartOptions): Charts {
@@ -151,6 +163,8 @@ export function* developableChartsSteps(top: MeshTopology, sharp: Regions, opts:
         if (a !== b && sharp.of[t] === sharp.of[u]) { near[a].add(b); near[b].add(a); }
     }
     const heap = new Heap();
+    const rand = opts.noise ? rng(opts.noise * 7919) : undefined;
+    const NOISE = Number((globalThis as any).process?.env?.NOISE ?? 0.3);
     // Offers use the quick least-squares fit; a pair just over the gap is queued
     // behind every pair within it and gets the slower minimax fit only if popped.
     // The share of a pair's shared border that is wanted as a seam, length-weighted.
@@ -172,7 +186,7 @@ export function* developableChartsSteps(top: MeshTopology, sharp: Regions, opts:
         const gaps = yield* ask(pairs.map(([a, b]) => ({ op: 'offer', tris: tris[a].concat(tris[b]) })));
         pairs.forEach(([a, b], i) => {
             const g = gaps[i] as number;
-            if (g <= 2 * opts.gap) heap.push([g + 2 * opts.gap * creaseShare(a, b), a, b, stamp[a] * 1e6 + stamp[b]]);
+            if (g <= 2 * opts.gap) heap.push([(g + 2 * opts.gap * creaseShare(a, b)) * (rand ? 1 + NOISE * rand() : 1), a, b, stamp[a] * 1e6 + stamp[b]]);
         });
     }
     let charts = alive.filter(Boolean).length;
@@ -227,11 +241,15 @@ export function* developableChartsSteps(top: MeshTopology, sharp: Regions, opts:
     const fit: (Fit | null)[] = tris.map(() => null);
     (yield* ask(live.map((c) => ({ op: 'fit', tris: tris[c] })))).forEach((f, i) => { fit[live[i]] = f as Fit; });
     const areaOf = (ts: number[]): number => ts.reduce((s, t) => s + top.area[t], 0);
+    let slack = 1;
     const near3 = (c: number, t: number): boolean => {
         const s = fit[c]!.surface;
-        for (let k = 0; k < 3; k++) if (distanceTo(s, vtx(m, m.tri[3 * t + k])) > opts.gap) return false;
+        for (let k = 0; k < 3; k++) if (distanceTo(s, vtx(m, m.tri[3 * t + k])) > slack * opts.gap) return false;
         return true;
     };
+    const EXP = (globalThis as any).process?.env?.EXP ?? '';
+    const stats: Record<string, number> = ((globalThis as any).EXP_STATS ??= {});
+    function* dissolve(): Generator<ChartBatch, void, ChartAnswer[]> {
     for (let pass = 0; pass < (opts.dissolvePasses ?? 4); pass++) {
         let removed = 0;
         const order = tris.map((_, c) => c).filter((c) => alive[c]).sort((x, y) => areaOf(tris[x]) - areaOf(tris[y]));
@@ -267,7 +285,102 @@ export function* developableChartsSteps(top: MeshTopology, sharp: Regions, opts:
         }
         if (!removed) break;
     }
+    }
+    yield* dissolve();
+    if (EXP.includes('loose')) { const n0 = alive.filter(Boolean).length; for (const k of [1.5, 2, 3]) { slack = k; yield* dissolve(); } slack = 1; stats.loose = (stats.loose ?? 0) + n0 - alive.filter(Boolean).length; }
+    // Experiment 2: prune seams. Every pair of neighbouring charts is tried as one, by the full fit, until none joins.
+    if (EXP.includes('prune')) {
+        stats.pruneBefore = (stats.pruneBefore ?? 0) + tris.filter((t, c) => alive[c] && t.length).length;
+        for (let round = 0; round < 20; round++) {
+            const pairs: [number, number][] = [];
+            for (let a = 0; a < count; a++) if (alive[a]) for (const b of near[a]) if (a < b && alive[b]) pairs.push([a, b]);
+            pairs.sort((x, y) => Math.min(areaOf(tris[x[0]]), areaOf(tris[x[1]])) - Math.min(areaOf(tris[y[0]]), areaOf(tris[y[1]])));
+            const rs = (yield* ask(pairs.map(([a, b]) => ({ op: 'refit', tris: tris[a].concat(tris[b]) })))) as { fit: Fit; ok: boolean }[];
+            const used = new Set<number>();
+            let joined = 0;
+            pairs.forEach(([a, b], i) => {
+                if (!rs[i].ok || used.has(a) || used.has(b)) return;
+                used.add(a); used.add(b);
+                for (const t of tris[b]) of[t] = a;
+                tris[a] = tris[a].concat(tris[b]); tris[b] = []; alive[b] = false; fit[a] = rs[i].fit; fit[b] = null;
+                for (const c of near[b]) { if (c === a) continue; near[c].delete(b); near[c].add(a); near[a].add(c); }
+                near[a].delete(b); near[b].clear();
+                joined++;
+            });
+            if (!joined) break;
+            stats.pruneJoined = (stats.pruneJoined ?? 0) + joined;
+            yield* dissolve();
+        }
+        stats.pruneAfter = (stats.pruneAfter ?? 0) + tris.filter((t, c) => alive[c] && t.length).length;
+    }
 
+    if (opts.raw) {
+        const ids = tris.map((_, c) => c).filter((c) => alive[c] && tris[c].length);
+        return { of, count, fits: [], cand: ids.map((c) => tris[c]), candFit: ids.map((c) => fit[c]) } as unknown as Charts;
+    }
+    // Experiment 1: pool the charts of several merge orders and cover the mesh with the fewest of them.
+    if (EXP.includes('pool')) {
+        const K = Number((globalThis as any).process?.env?.POOL ?? 6);
+        const ownIds = tris.map((_, c) => c).filter((c) => alive[c] && tris[c].length);
+        const cand: number[][] = ownIds.map((c) => tris[c].slice());
+        const candFit: (Fit | null)[] = ownIds.map((c) => fit[c]);
+        const own = cand.length;
+        for (let r = 1; r < K; r++) {
+            const sub = (yield* developableChartsSteps(top, sharp, { ...opts, noise: r, raw: true, onMerge: undefined })) as unknown as { cand: number[][] };
+            stats['run' + r] = (stats['run' + r] ?? 0) + sub.cand.length;
+            cand.push(...sub.cand); candFit.push(...(sub as unknown as { candFit: (Fit | null)[] }).candFit);
+        }
+        const dump = (globalThis as any).process?.env?.DUMP;
+        if (dump) (await_fs()).writeFileSync(dump, JSON.stringify({ nT, area: Array.from(top.area), cand }));
+        // Greedy cover by uncovered area, then drop any chart the others cover.
+        const covered = new Int32Array(nT);
+        const areaC = cand.map(areaOf);
+        const chosen: number[] = [];
+        const gainOf = (i: number): number => { let g = 0; for (const t of cand[i]) if (!covered[t]) g += top.area[t]; return g; };
+        // Lazy greedy: gains only shrink.
+        const lazy = cand.map((_, i) => [areaC[i], i]).sort((x, y) => y[0] - x[0]);
+        let left = nT;
+        while (left > 0 && lazy.length) {
+            const [, i] = lazy.shift()!;
+            const g = gainOf(i);
+            if (g <= 0) continue;
+            if (lazy.length && g < lazy[0][0]) { let lo = 0, hi = lazy.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (lazy[mid][0] > g) lo = mid + 1; else hi = mid; } lazy.splice(lo, 0, [g, i]); continue; }
+            chosen.push(i);
+            for (const t of cand[i]) { if (!covered[t]) left--; covered[t]++; }
+        }
+        chosen.sort((x, y) => areaC[x] - areaC[y]);
+        const keep = new Set(chosen);
+        for (const i of chosen) if (cand[i].every((t) => covered[t] > 1)) { keep.delete(i); for (const t of cand[i]) covered[t]--; }
+        let sel = [...keep].sort((x, y) => areaC[y] - areaC[x]);
+        if (EXP.includes('milp')) {
+            const out = (globalThis as any).__milp(JSON.stringify({ nT, area: Array.from(top.area), cand, best: sel }));
+            sel = (JSON.parse(out) as number[]).sort((x, y) => areaC[y] - areaC[x]);
+        }
+        stats.poolOwn = (stats.poolOwn ?? 0) + own; stats.poolSel = (stats.poolSel ?? 0) + sel.length; stats.poolCand = (stats.poolCand ?? 0) + cand.length;
+        // Each triangle goes to the largest chosen chart that holds it; then each chart's pieces become charts of their own.
+        of.fill(-1);
+        for (const i of sel.slice().reverse()) for (const t of cand[i]) of[t] = i; // largest last wins
+        const parts: number[][] = [], partFit: (Fit | null)[] = [];
+        const label = new Int32Array(nT).fill(-1);
+        for (let t0 = 0; t0 < nT; t0++) {
+            if (label[t0] >= 0) continue;
+            const q = [t0]; label[t0] = parts.length;
+            for (let qi = 0; qi < q.length; qi++) for (const u of neighborsOf(q[qi])) if (label[u] < 0 && of[u] === of[t0] && sharp.of[u] === sharp.of[t0]) { label[u] = parts.length; q.push(u); }
+            parts.push(q); partFit.push(candFit[of[t0]]);
+        }
+        count = parts.length;
+        tris.length = 0; tris.push(...parts);
+        for (let t = 0; t < nT; t++) of[t] = label[t];
+        alive.length = 0; alive.push(...parts.map(() => true));
+        fit.length = 0;
+        fit.push(...partFit);
+        near.length = 0;
+        for (let c = 0; c < count; c++) near.push(new Set());
+        for (let t = 0; t < nT; t++) for (const u of neighborsOf(t)) { const a = of[t], b = of[u]; if (a !== b && sharp.of[t] === sharp.of[u]) { near[a].add(b); near[b].add(a); } }
+        stats.poolPieces = (stats.poolPieces ?? 0) + count;
+        yield* dissolve();
+        stats.poolAfter = (stats.poolAfter ?? 0) + alive.filter(Boolean).length;
+    }
     // 4. Smooth the borders: a triangle with two sides on another chart moves
     // there when it lies within the gap of that chart's surface, so the outline
     // a cutter follows does not saw back and forth along the mesh's triangles.

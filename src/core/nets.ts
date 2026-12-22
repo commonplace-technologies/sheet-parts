@@ -166,10 +166,10 @@ export function foldedNets(top: MeshTopology, pieces: FlatPiece[], pieceOf: Int3
         .filter((e) => e.len >= Math.max(minHinge, HINGE * Math.min(size[e.a], size[e.b]))).filter((e) => { const q = seamPoints(e, frames[e.a], frames[e.b]); return fit(q.from, q.to).miss <= tol; })
         .sort((x, y) => rankOf(x)! - rankOf(y)! || y.len - x.len);
 
-    const parent = pieces.map((_, i) => i);
+    let parent = pieces.map((_, i) => i);
     const find = (x: number): number => (parent[x] === x ? x : (parent[x] = find(parent[x])));
-    const members = pieces.map((_, i) => [i]);
-    const joined = new Set<string>();
+    let members = pieces.map((_, i) => [i]);
+    let joined = new Set<string>();
     /** A net laid out: all its triangles' corners in their frames, and which sides are its cut edge. */
     const layout = (list: number[], fr: (p: number) => Frame, join: Set<string>): { corners: V2[]; outline: boolean[] } => {
         const inNet = new Set(list), corners: V2[] = [], outline: boolean[] = [], base = new Map<number, number>();
@@ -243,6 +243,17 @@ export function foldedNets(top: MeshTopology, pieces: FlatPiece[], pieceOf: Int3
         members[rb] = [];
         return true;
     };
+    const frames0 = frames.slice();
+    const TRIALS = Number((globalThis as any).process?.env?.NETS ?? 1);
+    const rnd = ((seed: number) => () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; })(12345);
+    let best: { frames: Frame[]; parent: number[]; members: number[][]; joined: Set<string>; nets: number } | undefined;
+    for (let trial = 0; trial < TRIALS; trial++) {
+    if (trial) {
+        frames.splice(0, frames.length, ...frames0);
+        parent = pieces.map((_, i) => i); members = pieces.map((_, i) => [i]); joined = new Set<string>();
+        const w = new Map(candidates.map((e) => [e, e.len * (1 + 0.6 * rnd())]));
+        candidates.sort((x, y) => rankOf(x)! - rankOf(y)! || w.get(y)! - w.get(x)!);
+    }
     for (const e of candidates) {
         if (find(e.a) === find(e.b)) continue;
         // Mirrored: a seam and its mirror image fold together or not at all, so the nets stay mirror images.
@@ -254,6 +265,11 @@ export function foldedNets(top: MeshTopology, pieces: FlatPiece[], pieceOf: Int3
         frames.splice(0, frames.length, ...saved.frames); parent.splice(0, parent.length, ...saved.parent); members.splice(0, members.length, ...saved.members);
         joined.clear(); for (const k of saved.joined) joined.add(k);
     }
+    const n = members.filter((l) => l.length).length;
+    if (!best || n < best.nets) best = { frames: frames.slice(), parent: parent.slice(), members: members.map((l) => l.slice()), joined: new Set(joined), nets: n };
+    }
+    if (best) { frames.splice(0, frames.length, ...best.frames); parent = best.parent; members = best.members; joined = best.joined; }
+    { const st = ((globalThis as any).EXP_STATS ??= {}); st.netsBest = (st.netsBest ?? 0) + best!.nets; }
 
     const netOf = new Int32Array(top.nT);
     const nets: Net[] = [];
