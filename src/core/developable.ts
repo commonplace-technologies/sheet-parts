@@ -445,3 +445,27 @@ export function fitDevelopable(pt: Patch, target?: number, refine = true): Fit {
     }
     return best;
 }
+
+/** Experiment 5: fits whose axis (and apex) come from a known neighbour's surface, refined by minimax when near. */
+export function fitAbout(pt: Patch, prior: Developable, target: number): Fit {
+    let s: Developable | null = null;
+    if (prior.kind === 'plane') {
+        let dd = 0, w = 0;
+        pt.centroids.forEach((c, i) => { dd += dot(prior.normal, c) * pt.areas[i]; w += pt.areas[i]; });
+        s = { kind: 'plane', normal: prior.normal, d: dd / (w || 1) };
+    } else if (prior.kind === 'cylinder') {
+        const axis = prior.axis;
+        const u = unit(cross(axis, Math.abs(axis[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])), v = cross(axis, u);
+        const A: M3 = [0, 0, 0, 0, 0, 0, 0, 0, 0]; const b: V3 = [0, 0, 0];
+        for (const p of pt.points) { const x = dot(p, u), y = dot(p, v), r = [x, y, 1], z = -(x * x + y * y); for (let i = 0; i < 3; i++) { b[i] += r[i] * z; for (let j = 0; j < 3; j++) A[3 * i + j] += r[i] * r[j]; } }
+        const q = solve3(A, b);
+        if (q) { const cx = -q[0] / 2, cy = -q[1] / 2, r2 = cx * cx + cy * cy - q[2]; if (r2 > 0) s = { kind: 'cylinder', axis, center: [cx * u[0] + cy * v[0], cx * u[1] + cy * v[1], cx * u[2] + cy * v[2]], radius: Math.sqrt(r2) }; }
+    } else s = coneAbout(pt, prior.axis, prior.apex);
+    if (!s || aroundApex(s, pt.points)) return { surface: prior, gap: Infinity };
+    let best: Fit = { surface: s, gap: gapOf(s, pt.points) };
+    for (const start of [s, prior]) {
+        const g0 = gapOf(start, pt.points);
+        if (g0 > target && g0 < 3 * target) { const m = minimax(pt, start); if (!aroundApex(m, pt.points)) { const g = gapOf(m, pt.points); if (g < best.gap) best = { surface: m, gap: g }; } }
+    }
+    return best;
+}

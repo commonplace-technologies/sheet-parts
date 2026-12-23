@@ -17,7 +17,7 @@
  */
 import { chartFitter, type ChartAnswer, type ChartBatch, type ChartJob, type ChartSetup } from './chartFit';
 import { liesFlat } from './develop';
-import { distanceTo, KERNEL_FIT, MINIMAX, type Fit } from './developable';
+import { distanceTo, KERNEL_FIT, MINIMAX, type Developable, type Fit } from './developable';
 import { vtx, type MeshTopology } from './mesh';
 import type { Regions } from './regions';
 
@@ -162,6 +162,7 @@ export function* developableChartsSteps(top: MeshTopology, sharp: Regions, opts:
         const a = of[t], b = of[u];
         if (a !== b && sharp.of[t] === sharp.of[u]) { near[a].add(b); near[b].add(a); }
     }
+    const EXP: string = (globalThis as any).process?.env?.EXP ?? '';
     const heap = new Heap();
     const rand = opts.noise ? rng(opts.noise * 7919) : undefined;
     const NOISE = Number((globalThis as any).process?.env?.NOISE ?? 0.3);
@@ -200,6 +201,8 @@ export function* developableChartsSteps(top: MeshTopology, sharp: Regions, opts:
     // kept): the merges are the same as one at a time.
     const valid = (e: [number, number, number, number]): boolean => alive[e[1]] && alive[e[2]] && e[3] === stamp[e[1]] * 1e6 + stamp[e[2]];
     const known = new Map<string, boolean>();
+    const pend = new Map<string, Developable>();
+    const mfit: (Developable | null)[] = new Array(count).fill(null);
     const keyOf = (e: [number, number, number, number]): string => `${e[1]},${e[2]},${e[3]}`;
     while (heap.size) {
         // A pair that shares a chart with one before it in the batch waits on the heap: that merge would make it stale.
@@ -212,14 +215,18 @@ export function* developableChartsSteps(top: MeshTopology, sharp: Regions, opts:
         }
         for (const e of held) heap.push(e);
         const fresh = batch.filter((e) => !known.has(keyOf(e)));
-        const answers = yield* ask(fresh.map((e) => ({ op: 'merge', tris: tris[e[1]].concat(tris[e[2]]) })));
-        fresh.forEach((e, i) => known.set(keyOf(e), answers[i] as boolean));
+        const PRIOR = EXP.includes('prior');
+        const answers = yield* ask(fresh.map((e): ChartJob => PRIOR
+            ? { op: 'refit', tris: tris[e[1]].concat(tris[e[2]]), priors: [mfit[e[1]], mfit[e[2]]].filter((x): x is Developable => !!x) }
+            : { op: 'merge', tris: tris[e[1]].concat(tris[e[2]]) }));
+        fresh.forEach((e, i) => { const a = answers[i] as boolean | { fit: Fit; ok: boolean }; if (typeof a === 'boolean') known.set(keyOf(e), a); else { known.set(keyOf(e), a.ok); if (a.ok) pend.set(keyOf(e), a.fit.surface); } });
         for (let i = 0; i < batch.length; i++) {
             const e = batch[i], [, a, b] = e;
             if (!valid(e)) continue;
             const ok = known.get(keyOf(e))!;
             known.delete(keyOf(e));
             if (ok) {
+                mfit[a] = pend.get(keyOf(e)) ?? null; mfit[b] = null;
                 // b joins a.
                 for (const t of tris[b]) of[t] = a;
                 tris[a] = tris[a].concat(tris[b]); tris[b] = []; alive[b] = false;
@@ -247,7 +254,6 @@ export function* developableChartsSteps(top: MeshTopology, sharp: Regions, opts:
         for (let k = 0; k < 3; k++) if (distanceTo(s, vtx(m, m.tri[3 * t + k])) > slack * opts.gap) return false;
         return true;
     };
-    const EXP = (globalThis as any).process?.env?.EXP ?? '';
     const stats: Record<string, number> = ((globalThis as any).EXP_STATS ??= {});
     function* dissolve(): Generator<ChartBatch, void, ChartAnswer[]> {
     for (let pass = 0; pass < (opts.dissolvePasses ?? 4); pass++) {

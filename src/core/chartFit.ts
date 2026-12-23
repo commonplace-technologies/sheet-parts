@@ -6,7 +6,7 @@
  * workers (`chartPool.ts`), with the same answers either way.
  */
 import { liesFlat } from './develop';
-import { distanceTo, fitDevelopable, KERNEL_FIT, MINIMAX, misfacing, type Developable, type Fit, type Patch } from './developable';
+import { distanceTo, fitAbout, fitDevelopable, KERNEL_FIT, MINIMAX, misfacing, type Developable, type Fit, type Patch } from './developable';
 import { triNormal, vtx, type MeshTopology } from './mesh';
 import type { V3 } from './vec';
 
@@ -29,7 +29,7 @@ export interface ChartSetup {
  * and whether it is within the gap and lies flat; `final`, a finished chart's
  * fit on all its vertices, or `prior` (its fit on a sample) when that is closer.
  */
-export type ChartJob = { op: 'offer' | 'merge' | 'fit' | 'refit'; tris: number[] } | { op: 'final'; tris: number[]; prior?: Developable };
+export type ChartJob = { op: 'offer' | 'merge' | 'fit' | 'refit'; tris: number[]; priors?: Developable[] } | { op: 'final'; tris: number[]; prior?: Developable };
 
 /** A job's answer: a gap (`offer`), a yes or no (`merge`), a fit (`fit`, `final`), or both (`refit`). */
 export type ChartAnswer = number | boolean | Fit | { fit: Fit; ok: boolean };
@@ -114,8 +114,18 @@ export function chartFitter(s: ChartSetup): ChartFitter {
     const work = (job: ChartJob): ChartAnswer => {
         if (job.op === 'offer') return fitChart(job.tris, false).gap;
         if (job.op === 'final') return final(job.tris, job.prior);
-        const f = fitChart(job.tris);
+        let f = fitChart(job.tris);
         if (job.op === 'fit') return f;
+        if (f.gap > gap && 'priors' in job && job.priors?.length) {
+            const pt = patchOf(job.tris, Infinity, false);
+            for (const pr of job.priors) {
+                const g = fitAbout(pt, pr, gap);
+                if (g.gap <= gap && misfacing(g.surface, pt) <= s.misfacing && liesFlat(top, job.tris, g.surface)) {
+                    const st = ((globalThis as any).EXP_STATS ??= {}); st.priorWins = (st.priorWins ?? 0) + 1;
+                    f = g; break;
+                }
+            }
+        }
         // The union must also lie flat as one piece; if not, the pair stays apart.
         const ok = !(f.gap > gap) && liesFlat(top, job.tris, f.surface);
         return job.op === 'merge' ? ok : { fit: f, ok };
