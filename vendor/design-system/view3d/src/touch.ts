@@ -21,8 +21,18 @@
  *   view-only surface.
  * - A change in the number of fingers starts a new reading, so the camera
  *   never jumps when a finger lands or lifts.
+ *
+ * The reading is Modeler's own gesture ({@link createTouchCameraGesture}, in
+ * ./touchGesture; John, 2026-12-15: every 3D View uses Modeler's touch), and
+ * its steps move the camera as Modeler's do: an orbit about a pivot chosen
+ * where the fingers are when it starts, a pan, and a pinch as wheel notches
+ * (15% each) through the wheel's zoom, which catches on the surface under
+ * the fingers.
  */
-import { ZOOM_STEP, orbitBy, panBy, toNdc, zoomAt, type OrbitCamera, type Viewport } from './orbitCamera';
+import { zoomToward, type WheelScene } from './gestures';
+import { orbitBy, panBy, toNdc, type OrbitCamera, type Vec3, type Viewport } from './orbitCamera';
+import { orbitAbout, reseatTarget } from './pivotOrbit';
+import { createTouchCameraGesture, pinchNotches, type TouchCameraGesture, type TouchPoint } from './touchGesture';
 
 export type TouchCameraModel = 'trackball' | 'simultaneous' | 'classified';
 export const TOUCH_CAMERA_MODELS: readonly TouchCameraModel[] = ['trackball', 'simultaneous', 'classified'];
@@ -30,10 +40,8 @@ export const DEFAULT_TOUCH_CAMERA: TouchCameraModel = 'trackball';
 /** The per-device preference (§20 *The preference*). */
 export const TOUCH_CAMERA_KEY = 'commonplace.touchCamera';
 
-/** One at a time: the centroid travel (CSS px) that makes a two-finger gesture a drag. */
-export const CLASSIFY_DRAG_PX = 10;
-/** One at a time: the change in spread (as a ratio's log) that makes it a pinch. */
-export const CLASSIFY_PINCH = Math.log(1.1);
+/** One at a time: the travel or spread change (CSS px) that decides the gesture (Modeler's CLASSIFY_PX). */
+export { CLASSIFY_PX } from './touchGesture';
 
 /** The person's touch model on this device, or Orbit. Never throws (no storage, private mode). */
 export function getTouchCameraModel(storage?: Pick<Storage, 'getItem'> | null): TouchCameraModel {
@@ -46,33 +54,21 @@ export function getTouchCameraModel(storage?: Pick<Storage, 'getItem'> | null): 
     }
 }
 
-export interface Finger { readonly x: number; readonly y: number }
-
-interface Reading { readonly count: number; readonly cx: number; readonly cy: number; readonly spread: number; readonly angle: number }
-
-function read(fingers: readonly Finger[]): Reading {
-    const n = fingers.length;
-    let cx = 0;
-    let cy = 0;
-    for (const f of fingers) { cx += f.x / n; cy += f.y / n; }
-    let spread = 0;
-    for (const f of fingers) spread += Math.hypot(f.x - cx, f.y - cy) / n;
-    const angle = n >= 2 ? Math.atan2(fingers[1].y - fingers[0].y, fingers[1].x - fingers[0].x) : 0;
-    return { count: n, cx, cy, spread, angle };
-}
-
-/** The shortest signed turn from `a` to `b`, in (-π, π]. */
-function turn(a: number, b: number): number {
-    let d = b - a;
-    while (d > Math.PI) d -= 2 * Math.PI;
-    while (d <= -Math.PI) d += 2 * Math.PI;
-    return d;
+export interface Finger {
+    readonly x: number;
+    readonly y: number;
+    /** The pointer's id; fingers are told apart by it. Without one, by their place in the list. */
+    readonly id?: number;
 }
 
 export interface TouchCameraOptions {
     readonly model?: TouchCameraModel;
     /** A plan or an elevation: a drag pans, a twist or a tilt does nothing. */
     readonly flatView?: boolean;
+    /** What a pinch zooms toward (the model and the surface under the fingers), as the wheel's. */
+    readonly scene?: WheelScene;
+    /** Where an orbit turns about, for fingers at (`x`, `y`) CSS px; the target when absent. */
+    readonly orbitPivot?: (x: number, y: number) => Vec3 | null;
 }
 
 /**
@@ -80,15 +76,24 @@ export interface TouchCameraOptions {
  * one lifting. Feed it every finger's position on every move.
  */
 export class TouchCamera {
-    private last: Reading | null = null;
-    private start: Reading | null = null;
-    private locked: 'drag' | 'pinch' | null = null;
+    private gesture: TouchCameraGesture | null = null;
+    private model: TouchCameraModel | null = null;
+    private flat = false;
+    private height = 1;
+    private pivot: Vec3 | null = null;
+    private orbiting = false;
 
     /** Forget the gesture (all fingers up, or a cancel). */
     reset(): void {
-        this.last = null;
-        this.start = null;
-        this.locked = null;
+        this.gesture = null;
+        this.model = null;
+        this.pivot = null;
+        this.orbiting = false;
+    }
+
+    /** The pivot of the orbit in progress, or null. */
+    get orbitPivot(): Vec3 | null {
+        return this.pivot;
     }
 
     /**
@@ -97,44 +102,31 @@ export class TouchCamera {
      */
     move(cam: OrbitCamera, fingers: readonly Finger[], viewport: Viewport, opts: TouchCameraOptions = {}): OrbitCamera {
         if (fingers.length < 2) { this.reset(); return cam; }
-        const now = read(fingers);
-        const prev = this.last;
-        this.last = now;
-        if (!prev || prev.count !== now.count) {
-            this.start = now;
-            this.locked = null;
-            return cam;
-        }
         const model = opts.model ?? DEFAULT_TOUCH_CAMERA;
-        const flat = opts.flatView ?? false;
+        if (!this.gesture || this.model !== model) {
+            this.gesture = createTouchCameraGesture(model, () => this.flat, () => this.height);
+            this.model = model;
+        }
+        this.flat = opts.flatView ?? false;
+        this.height = viewport.height;
+        const points = new Map<number, TouchPoint>(fingers.map((f, i) => [f.id ?? i, { x: f.x, y: f.y }]));
+        const step = this.gesture.update(points);
+        if (!step) return cam;
         const h = viewport.height;
-        const dx = now.cx - prev.cx;
-        const dy = now.cy - prev.cy;
-        const ratio = prev.spread > 0 && now.spread > 0 ? now.spread / prev.spread : 1;
-        const aspect = viewport.width / Math.max(h, 1);
-        const zoom = (c: OrbitCamera): OrbitCamera =>
-            zoomAt(c, toNdc(now.cx, now.cy, viewport), Math.log(ratio) / -Math.log(ZOOM_STEP), aspect);
-        const drag = (c: OrbitCamera): OrbitCamera => (flat ? panBy(c, dx, dy, h) : orbitBy(c, dx, dy, h));
-
-        if (now.count >= 3) {
-            if (model === 'simultaneous') return flat ? cam : orbitBy(cam, 0, dy, h);
-            return panBy(cam, dx, dy, h);
-        }
-        if (model === 'simultaneous') {
-            let c = zoom(panBy(cam, dx, dy, h));
-            // A twist turns the model with the fingers: the eye goes the other way round.
-            if (!flat) c = orbitBy(c, (-turn(prev.angle, now.angle) / (2 * Math.PI)) * h, 0, h);
-            return c;
-        }
-        if (model === 'classified') {
-            const start = this.start ?? now;
-            if (!this.locked) {
-                if (Math.abs(Math.log(now.spread / Math.max(start.spread, 1e-9))) > CLASSIFY_PINCH) this.locked = 'pinch';
-                else if (Math.hypot(now.cx - start.cx, now.cy - start.cy) > CLASSIFY_DRAG_PX) this.locked = 'drag';
-                else return cam;
+        let c = cam;
+        if (step.pan) c = panBy(c, step.pan.dx, step.pan.dy, h);
+        if (step.orbit) {
+            if (!this.orbiting) {
+                this.orbiting = true;
+                this.pivot = opts.orbitPivot?.(step.at.x, step.at.y) ?? null;
+                if (this.pivot) c = reseatTarget(c, this.pivot);
             }
-            return this.locked === 'pinch' ? zoom(cam) : drag(cam);
+            c = this.pivot ? orbitAbout(c, this.pivot, step.orbit.dx, step.orbit.dy, h) : orbitBy(c, step.orbit.dx, step.orbit.dy, h);
         }
-        return zoom(drag(cam));
+        const notches = step.zoom === undefined ? 0 : pinchNotches(step.zoom);
+        if (notches !== 0) {
+            c = zoomToward(c, toNdc(step.at.x, step.at.y, viewport), notches, 'zoom', viewport.width / Math.max(h, 1), opts.scene);
+        }
+        return c;
     }
 }

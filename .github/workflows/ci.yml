@@ -15,3 +15,35 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+
+  # The vendored House Style must equal the release named in
+  # vendor/design-system/VERSION, byte for byte. The release robot
+  # (platform design-system/consumers.txt) bumps that file and these paths
+  # on every release and opens a pin PR here.
+  design-system-drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # platform is private: a short-lived read token from the commonplace-ci app.
+      - name: Mint platform read token (commonplace-ci app)
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: commonplace-technologies
+          repositories: platform
+          permission-contents: read
+      - uses: commonplace-technologies/platform/.github/actions/design-system-drift-check@main
+        with:
+          version-file: vendor/design-system/VERSION
+          token: ${{ steps.app-token.outputs.token }}
+          paths: |
+            vendor/design-system/tokens/commonplace.css:tokens/commonplace.css
+            vendor/design-system/web/src/embed.ts:web/src/embed.ts
+            vendor/design-system/web/src/house.css:web/src/house.css
+            vendor/design-system/fonts:fonts
+            vendor/design-system/navigation:navigation
+            vendor/design-system/render:render
+            vendor/design-system/view3d/README.md:view3d/README.md
+            vendor/design-system/view3d/src:view3d/src

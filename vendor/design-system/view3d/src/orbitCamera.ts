@@ -51,8 +51,8 @@ export type Ndc = readonly [number, number];
 
 export const WORLD_UP: Vec3 = [0, 0, 1];
 export const DEFAULT_FOV = 45;
-/** Distance scale per mouse-wheel notch: about 10% a notch. */
-export const ZOOM_STEP = 0.95 ** 2;
+/** Distance scale per mouse-wheel notch: 1 / 1.1, the one zoom step of every view (V13). */
+export const ZOOM_STEP = 1 / 1.1;
 /** How close an orbit may come to the pole, radians from it. */
 export const POLE_MARGIN = 1e-3;
 /**
