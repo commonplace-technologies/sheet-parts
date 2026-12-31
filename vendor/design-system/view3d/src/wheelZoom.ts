@@ -13,7 +13,7 @@
  *
  * ## What it does now ({@link computeWheelZoom})
  *
- * - **Steps with a floor.** A step is 15% of the distance per notch
+ * - **Steps with a floor.** A step is 1 − 1/1.1 (about 9%) of the distance per notch
  *   (compounded for a partial or multiple notch), but never less than a
  *   floor tied to the model's size, so a surface is reached in a bounded
  *   number of notches.
@@ -30,7 +30,7 @@
  *   through. Kept for comparison; the viewport uses `'catch'`.
  * - **Dolly** (`mode: 'dolly'`, Alt / Option + scroll) ignores geometry:
  *   a constant step per notch along the cursor ray, through anything.
- * - **Zoom out** is the mirror of the in-step (d → d / 0.85ⁿ), no catch.
+ * - **Zoom out** is the mirror of the in-step (d → d · 1.1ⁿ), no catch.
  * - **Wheel normalization** ({@link zoomNotches}): pixel, line and page
  *   deltas are converted to notch units (a typical mouse notch ≈ 1), so a
  *   trackpad swipe or pinch zooms at the rate a mouse does.
@@ -43,8 +43,13 @@
  * there and here together, with the same tests.
  */
 
-/** Fraction of the remaining distance one zoom-in notch covers. */
-export const ZOOM_FRACTION_PER_NOTCH = 0.15;
+/**
+ * Fraction of the remaining distance one zoom-in notch covers: 1 − 1/1.1,
+ * so a notch magnifies 1.1×, the step of every other view (2D View's
+ * `WHEEL_STEP`, a parallel 3D view's `PARALLEL_ZOOM_STEP`; V13, John
+ * 2026-12-24). It was 0.15 (1.18×).
+ */
+export const ZOOM_FRACTION_PER_NOTCH = 1 - 1 / 1.1;
 /** Notches of zoom-in, while parked at a catch point, that pass through. */
 export const PASS_THROUGH_NOTCHES = 0.9;
 /** Largest notch count one wheel event may carry (a flung trackpad). */

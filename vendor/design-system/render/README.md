@@ -18,6 +18,15 @@ lives here too. Consumers
 vendor `src/` verbatim and drift-check it, as they do `icons/`. See
 [`../DISTRIBUTION.md`](../DISTRIBUTION.md).
 
+| | |
+|---|---|
+| **Purpose** | The render laws of document views: the four §19 display styles, the scale bar, the 3D wobble, vertex emphasis and color-vision simulation. What a view draws, not how. |
+| **Install** | `web` profile: `render/src`. Dependency-free, except `perVertexWidthLine.ts`, which needs the consumer's `three` and `three-stdlib`. |
+| **API** | [The set, not the renderer](#the-set-not-the-renderer) |
+| **Example** | [Bindings](#bindings) |
+| **Limits** | [The law, and the material beside it](#the-law-and-the-material-beside-it) |
+| **Adopters** | Drafter, Kernel, Maps, Modeler, Portfolio, Simulator (code search of the org's default branches, 2026-12-24); 3D View draws with it. |
+
 | Module | Law | Contract |
 |---|---|---|
 | [`src/vertexEmphasis.ts`](src/vertexEmphasis.ts) | Technical's widened line ends: 1.35× at the end, a smoothstep ramp of 6 pen widths, never over 30% of the mark | Display Style Contract §6, §10 item 6 |

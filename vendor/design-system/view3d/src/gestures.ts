@@ -116,7 +116,7 @@ export interface WheelScene {
  * Zoom by `notches` (positive in) toward the cursor at `ndc`, as Modeler's
  * viewport does. Parallel: 1.1× per notch about the cursor's point on the
  * target plane, which stays under the cursor. Perspective: along the
- * cursor ray by {@link computeWheelZoom} (15% a notch with a floor,
+ * cursor ray by {@link computeWheelZoom} (1.1× a notch with a floor,
  * stopping in front of the surface under the cursor, the next notch
  * passing through it); `dolly` steps through anything. Eye and target move
  * together.

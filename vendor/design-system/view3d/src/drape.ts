@@ -73,6 +73,8 @@ export interface DrapeFrame {
     pxPerMeter: number;
     /** lon/lat to image pixel. */
     project(lon: number, lat: number): [number, number];
+    /** The tile the image is laid on; lets `paintGeoJson` skip what falls outside it. */
+    tile?: TileId;
 }
 
 export function drapeFrame(tile: TileId, size: number): DrapeFrame {
@@ -80,6 +82,7 @@ export function drapeFrame(tile: TileId, size: number): DrapeFrame {
         size,
         pxPerMeter: size / tileMeters(tile),
         project: (lon, lat) => [(lonToTileX(lon, tile.z) - tile.x) * size, (latToTileY(lat, tile.z) - tile.y) * size],
+        tile,
     };
 }
 
@@ -149,17 +152,88 @@ function lineSets(geom: GeoFeature['geometry']): { polygon: boolean; parts: numb
     }
 }
 
-/** Paint GeoJSON features (lon/lat) by the rules; a rule's `layer` is ignored. */
+/**
+ * A feature read once for every tile it is painted on: its rings in Web
+ * Mercator at zoom 0 (the unit square; zoom z is the same numbers times 2^z,
+ * exactly, so a tile's pixels are one multiply and one subtract away), and
+ * their bounds. A map ground paints the same overlay on a hundred or more
+ * tiles, and projecting every vertex of every feature onto every one of them
+ * was most of a city scene's load time.
+ */
+interface PreparedFeature {
+    polygon: boolean;
+    parts: Float64Array[];
+    minX: number; minY: number; maxX: number; maxY: number;
+}
+
+// Keyed by the feature object: features handed to the drape are read, never changed.
+const prepared = new WeakMap<GeoFeature, PreparedFeature | null>();
+
+function prepare(feat: GeoFeature): PreparedFeature | null {
+    const hit = prepared.get(feat);
+    if (hit !== undefined) return hit;
+    const s = lineSets(feat.geometry);
+    let out: PreparedFeature | null = null;
+    if (s) {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        const parts = s.parts.map((ring) => {
+            const a = new Float64Array(ring.length * 2);
+            for (let i = 0; i < ring.length; i++) {
+                const x = lonToTileX(ring[i][0], 0), y = latToTileY(ring[i][1], 0);
+                a[i * 2] = x; a[i * 2 + 1] = y;
+                if (x < minX) minX = x; if (x > maxX) maxX = x;
+                if (y < minY) minY = y; if (y > maxY) maxY = y;
+            }
+            return a;
+        });
+        out = { polygon: s.polygon, parts, minX, minY, maxX, maxY };
+    }
+    prepared.set(feat, out);
+    return out;
+}
+
+/** The widest a rule's stroke is drawn, in image pixels (0 for a fill alone). */
+function strokePx(rule: DrapeRule, f: DrapeFrame): number {
+    return rule.line && rule.width ? Math.max(rule.width * f.pxPerMeter, rule.minPx ?? 0) : 0;
+}
+
+/**
+ * Paint GeoJSON features (lon/lat) by the rules; a rule's `layer` is ignored.
+ * On a frame that names its tile, a feature whose bounds (widened by the
+ * stroke) miss the tile is skipped without being projected.
+ */
 export function paintGeoJson(ctx: DrapeContext, features: readonly GeoFeature[], rules: readonly DrapeRule[], f: DrapeFrame): void {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    const t = f.tile;
     for (const rule of rules) {
+        if (!t) {
+            for (const feat of features) {
+                if (!matches(feat.properties ?? {}, rule.where)) continue;
+                const s = lineSets(feat.geometry);
+                if (!s) continue;
+                const paths = s.parts.map((ring) => ring.flatMap(([lon, lat]) => f.project(lon, lat)));
+                paint(ctx, rule, f, s.polygon, paths);
+            }
+            continue;
+        }
+        const n = 2 ** t.z, size = f.size;
+        // The tile in zoom-0 units, widened by half the stroke (and a pixel for antialiasing).
+        const pad = (strokePx(rule, f) / 2 + 1) / size / n;
+        const x0 = t.x / n - pad, x1 = (t.x + 1) / n + pad, y0 = t.y / n - pad, y1 = (t.y + 1) / n + pad;
         for (const feat of features) {
+            const p = prepare(feat);
+            if (!p || p.maxX < x0 || p.minX > x1 || p.maxY < y0 || p.minY > y1) continue;
             if (!matches(feat.properties ?? {}, rule.where)) continue;
-            const s = lineSets(feat.geometry);
-            if (!s) continue;
-            const paths = s.parts.map((ring) => ring.flatMap(([lon, lat]) => f.project(lon, lat)));
-            paint(ctx, rule, f, s.polygon, paths);
+            const paths = p.parts.map((a) => {
+                const out = new Array<number>(a.length);
+                for (let i = 0; i < a.length; i += 2) {
+                    out[i] = (a[i] * n - t.x) * size;
+                    out[i + 1] = (a[i + 1] * n - t.y) * size;
+                }
+                return out;
+            });
+            paint(ctx, rule, f, p.polygon, paths);
         }
     }
 }
