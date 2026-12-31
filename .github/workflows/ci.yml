@@ -34,7 +34,18 @@ jobs:
           owner: commonplace-technologies
           repositories: platform
           permission-contents: read
-      - uses: commonplace-technologies/platform/.github/actions/design-system-drift-check@main
+      # This repo is public and platform is private, and a public repo can't
+      # name a private repo's action in `uses:`. So fetch the action with the
+      # token and run it from a local path.
+      - name: Fetch the drift-check action
+        uses: actions/checkout@v4
+        with:
+          repository: commonplace-technologies/platform
+          ref: main
+          token: ${{ steps.app-token.outputs.token }}
+          path: .platform-actions
+          sparse-checkout: .github/actions/design-system-drift-check
+      - uses: ./.platform-actions/.github/actions/design-system-drift-check
         with:
           version-file: vendor/design-system/VERSION
           token: ${{ steps.app-token.outputs.token }}
