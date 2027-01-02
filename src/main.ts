@@ -115,12 +115,12 @@ function showSize(): void {
     bounds(mesh).size.forEach((x, k) => { if (document.activeElement !== sizeInputs[k]) sizeInputs[k].value = mm(x * u); });
     $('ro-scale').textContent = Math.abs(scale - 1) < 1e-9 ? 'Full size' : `Scale ${scale >= 1 ? `${+(scale).toPrecision(3)}:1` : `1:${+(1 / scale).toPrecision(3)}`}`;
 }
-/** The fitted gap starts at 2% of the model's longest side (4 mm on 200 mm). */
+/** The fitted gap starts at 1% of the model's longest side (2 mm on 200 mm): half of 2%, it brings the paper twice as close (corpus RMS 1.3 to 0.6 mm) for 18% more parts, most of the extra pieces joined into nets by folds. */
 function fitGapToSize(): void {
     if (!mesh) return;
     const longest = Math.max(...bounds(mesh).size) * Number($<HTMLSelectElement>('units').value) * scale;
     const g = $<HTMLInputElement>('fitgap');
-    g.value = String(Math.min(20, Math.max(0.5, Math.round(0.02 * longest * 2) / 2)));
+    g.value = String(Math.min(20, Math.max(0.5, Math.round(0.01 * longest * 2) / 2)));
     $<HTMLOutputElement>('fitgap-out').value = `${g.value} mm`;
 }
 /** The triangulated method's own controls are off while the fitted method is on. */

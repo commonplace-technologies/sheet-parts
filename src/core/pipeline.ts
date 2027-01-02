@@ -87,7 +87,7 @@ export interface Params {
 export const DEFAULTS: Params = {
     unit: 1, sharpDeg: 30, targetParts: 0, flex: 0.5, detail: 0.004, maxPoints: 60,
     flapDepth: 8, minFoldDeg: 1, sheetW: 610, sheetH: 457, margin: 10, gap: 6, autoSplit: true,
-    method: 'lamina', fitGap: 4, fitKernel: true, fitFold: 0.5, fitStraight: true, fitBorders: true, fitSlit: true, fitFeatures: 0, fitHinge: 0, mirror: 'off', mirrorTol: 1,
+    method: 'lamina', fitGap: 2, fitKernel: true, fitFold: 0.5, fitStraight: true, fitBorders: true, fitSlit: true, fitFeatures: 0, fitHinge: 0, mirror: 'off', mirrorTol: 1,
 };
 
 export interface PartResult {

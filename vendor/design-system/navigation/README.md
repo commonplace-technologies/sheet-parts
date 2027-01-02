@@ -20,6 +20,15 @@ no dependencies: no React, no three.js, and no DOM beyond a guarded
 `localStorage`. Consumers vendor `src/` verbatim and drift-check it, as they
 do `render/` and `icons/`. See [`../DISTRIBUTION.md`](../DISTRIBUTION.md).
 
+| | |
+|---|---|
+| **Purpose** | HOUSE_STYLE §20 as data: the three presets, the per-device preference store, calibration, the wheel classifier and the right-press arbiter. Which button moves the camera, not how. |
+| **Install** | `web` profile: `navigation/src`. No dependencies beyond a guarded `localStorage`. |
+| **API** | [The right-press arbiter (§20 invariants 5 and 6, and the macOS paragraph)](#the-right-press-arbiter-20-invariants-5-and-6-and-the-macos-paragraph) |
+| **Example** | [Adopting it — what stays in each app](#adopting-it--what-stays-in-each-app) |
+| **Limits** | [What stays in the app](#what-stays-in-the-app) |
+| **Adopters** | Drafter, Editor, Kernel, Limina, Maps, Modeler, Patcher, Simulator, Sona (code search of the org's default branches, 2026-12-24); 2D View and 3D View read it. |
+
 The law is [§20](../HOUSE_STYLE.md), ratified by
 [DR-029](../../docs/product/decisions/DR-029_NAVIGATION.md). Modeler built
 these modules first (its plan 093, Phases 3 and 4) and they move here
@@ -33,7 +42,8 @@ unchanged in behavior, so two apps cannot disagree about what a preset means.
 | [`src/wheelSource.ts`](src/wheelSource.ts) | Which device sent a `wheel` event, and what it does. `classifyWheel(e, now, stream, pointingDevice)` groups events into streams (`createWheelStream`, `STREAM_GAP_MS`) and calls each a `'mouse'`, `'trackpad'` or `'pinch'`; a pinned `PointingDevice` overrides the guess, but a pinch stays a pinch. `resolveWheelAction(source, e, { flatView })` gives `'zoom'`, `'dolly'`, `'orbit'` or `'pan'`. `wheelZoomDelta(source, e, direction)` applies Reverse wheel to a mouse only. `wheelPixelDelta` converts line and page delta modes for a pan. It reads a structural `WheelLike`, which a `WheelEvent` satisfies | Invariant 7; the switch reaching a mouse only |
 | [`src/rightPressArbiter.ts`](src/rightPressArbiter.ts) | What a right press means. `RightPressArbiter` takes a press's facts (`button`, `ctrlKey`, `x`, `y`, `now`, `live`, `mac`, `gestureRightClick`) and answers `'pass'`, `'cancel'`, `'drag'` or `'suppress'`; the release answers `'finish'` or `'openMenu'`, and the `contextmenu` whether the browser may have it. The app picks its idle click (`idleClick`: its own menu, the browser's, or nothing). `isSecondaryPress` is Ctrl + primary on macOS; `rightPressKeys` reads that press as a plain right drag. Pure: no DOM, no callbacks, no clock | Invariants 5 and 6; the macOS paragraph |
 | [`src/navigationCheck.ts`](src/navigationCheck.ts) | The navigation check's probe as a pure reducer, its result and heading, and the two store writes (below) | The first-run chooser |
-| [`src/index.ts`](src/index.ts) | Re-exports all five | |
+| [`src/viewKeys.ts`](src/viewKeys.ts) | The keys that move a view: `viewKeyCommand(e, flat)` (arrows pan flat, orbit in 3D, Shift+arrows pan; `+` / `−` zoom; Shift+Z fits; never a key with Ctrl, ⌘ or Alt), and `VIEW_KEY_ACTIONS`, the same table as `view.*` action rows for an app's registry (DR-044) | *Keyboard* |
+| [`src/index.ts`](src/index.ts) | Re-exports all six | |
 
 ## What stays in the app
 
