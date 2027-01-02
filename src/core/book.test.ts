@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { paperPDF, paperPagesPDF, type PaperModel } from '@commonplace-technologies/kernel';
+import { paperPdf, paperPagesPdf, type PaperModel } from '@commonplace-technologies/kernel';
 import { assemblyBook, buildOrder, partTriangles } from './book';
 import { partBodies } from './bookViews';
 import { DEFAULTS, run } from './pipeline';
@@ -26,7 +26,7 @@ describe('assembly book', () => {
             expect(x).toBeGreaterThanOrEqual(-1e-9); expect(x).toBeLessThanOrEqual(p.width + 1e-9);
             expect(y).toBeGreaterThanOrEqual(-1e-9); expect(y).toBeLessThanOrEqual(p.height + 1e-9);
         }
-        const pdf = paperPDF({ pages } as unknown as PaperModel, 'Twisted box');
+        const pdf = paperPdf({ pages } as unknown as PaperModel, 'Twisted box');
         expect(pdf.startsWith('%PDF-1.4')).toBe(true);
         expect(pdf).toContain(`/Count ${pages.length}`);
         expect(pdf).toContain('(1. Start with part ');
@@ -39,7 +39,7 @@ describe('assembly book', () => {
         const pages = assemblyBook(r, 'Twisted box', { bodies });
         expect(pages[0].lines.some((l) => l.layer === 'visible' || l.layer === 'silhouette')).toBe(true);
         expect(pages[0].texts.filter((t) => t.kind === 'part').length).toBeGreaterThan(1);
-        const pdf = paperPagesPDF(pages as unknown as Parameters<typeof paperPagesPDF>[0], 'Twisted box');
+        const pdf = paperPagesPdf(pages as unknown as Parameters<typeof paperPagesPdf>[0], 'Twisted box');
         expect(pdf).toContain(`/Count ${pages.length}`);
     }, 60_000);
 });

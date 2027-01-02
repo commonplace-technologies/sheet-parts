@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bendRadiusAt, readMaterialLibrary } from '@commonplace-technologies/kernel';
+import { bendRadiusAt, validateMaterialLibrary as readMaterialLibrary } from '@commonplace-technologies/kernel/fabrication';
 import { MATERIALS, safeBendRadius } from './materials';
 
 describe('materials', () => {
