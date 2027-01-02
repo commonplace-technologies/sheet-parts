@@ -532,8 +532,8 @@ $('export-dxf').addEventListener('click', async () => {
 });
 $('export-pdf').addEventListener('click', async () => {
     if (!result) return;
-    const r = result, [{ paperPagesPDF }, { sheetPages }] = await Promise.all([import('@commonplace-technologies/kernel'), import('./core/sheetPages')]);
-    const pdf = paperPagesPDF(sheetPages(r.sheetParts, r.sheets), `${baseName()} · sheets`);
+    const r = result, [{ paperPagesPdf }, { sheetPages }] = await Promise.all([import('@commonplace-technologies/kernel'), import('./core/sheetPages')]);
+    const pdf = paperPagesPdf(sheetPages(r.sheetParts, r.sheets), `${baseName()} · sheets`);
     download(`${baseName()}-sheets.pdf`, Uint8Array.from(pdf, (c) => c.charCodeAt(0)), 'application/pdf');
 });
 $('export-book').addEventListener('click', () => {
@@ -551,8 +551,8 @@ $('export-book').addEventListener('click', () => {
 });
 $('export-svg').addEventListener('click', async () => {
     if (!result) return;
-    const r = result, [{ paperPageSVG }, { sheetPages }] = await Promise.all([import('@commonplace-technologies/kernel'), import('./core/sheetPages')]);
-    sheetPages(r.sheetParts, r.sheets).forEach((page, s) => download(`${baseName()}-sheet-${s + 1}.svg`, paperPageSVG(page), 'image/svg+xml'));
+    const r = result, [{ paperPageSvg }, { sheetPages }] = await Promise.all([import('@commonplace-technologies/kernel'), import('./core/sheetPages')]);
+    sheetPages(r.sheetParts, r.sheets).forEach((page, s) => download(`${baseName()}-sheet-${s + 1}.svg`, paperPageSvg(page), 'image/svg+xml'));
 });
 
 function open(name: string, m: TriMesh, units?: string, parts?: number, up?: 'y' | 'z'): void {

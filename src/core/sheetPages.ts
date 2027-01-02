@@ -1,18 +1,18 @@
 /**
  * The cut sheets as Commonplace kernel pages (the page drawings its paper
  * model writes), so the kernel writes every sheet file: DXF by kernel-dxf
- * (`paperPageDxf`, `writeDxf`), SVG by `paperPageSVG`, PDF by
- * `paperPagesPDF`. Millimeters, y up. Layers: `cut` (outlines and holes),
+ * (`paperPageDxf`, `writeDxf`), SVG by `paperPageSvg`, PDF by
+ * `paperPagesPdf`. Millimeters, y up. Layers: `cut` (outlines and holes),
  * `score` (flap bases), `valley` and `mountain` (bends), `guide` (the
  * sheet's edge); texts: part numbers (`part`) and seam numbers (`edge-id`,
  * the same number on both sides of a seam).
  */
-import type { paperPageSVG } from '@commonplace-technologies/kernel';
+import type { paperPageSvg } from '@commonplace-technologies/kernel';
 import { sheetAngle, type SheetPart } from './export';
 import { toSheet, type Sheets } from './layout';
 import type { V2 } from './vec';
 
-export type KernelPage = Parameters<typeof paperPageSVG>[0];
+export type KernelPage = Parameters<typeof paperPageSvg>[0];
 type Line = KernelPage['lines'][number];
 type Text = KernelPage['texts'][number];
 
@@ -30,8 +30,8 @@ export function sheetPages(parts: SheetPart[], sheets: Sheets): KernelPage[] {
             for (const [layer, segs] of [['score', part.score], ['valley', part.valley], ['mountain', part.mountain]] as const) {
                 for (const [a, b] of segs) lines.push({ layer, points: [t(a), t(b)] });
             }
-            texts.push({ kind: 'part', text: part.label, at: t(part.labelAt), size: part.labelHeight, angle: 0 });
-            for (const l of part.seamLabels ?? []) texts.push({ kind: 'edge-id', text: l.text, at: t(l.at), size: l.height, angle: (sheetAngle(l, pl) * Math.PI) / 180 });
+            texts.push({ kind: 'part', text: part.label, at: t(part.labelAt), size: part.labelHeight, degrees: 0 });
+            for (const l of part.seamLabels ?? []) texts.push({ kind: 'edge-id', text: l.text, at: t(l.at), size: l.height, degrees: sheetAngle(l, pl) });
         }
         pages.push({ index: s, width: W, height: H, lines, texts, fills: [], regions: [] } as unknown as KernelPage);
     }

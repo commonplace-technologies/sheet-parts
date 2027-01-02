@@ -11,7 +11,7 @@
  * here as starting values, not measured: a test piece of the actual stock
  * is the check.
  */
-import type { MaterialSpec } from '@commonplace-technologies/kernel';
+import type { MaterialSpec } from '@commonplace-technologies/kernel/fabrication';
 import plywood from '@commonplace-technologies/kernel/materials/plywood.json';
 import sheetMetal from '@commonplace-technologies/kernel/materials/sheet-metal.json';
 

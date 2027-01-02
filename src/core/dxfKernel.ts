@@ -39,4 +39,8 @@ export function sheetsDrawing(parts: SheetPart[], sheets: Sheets, gapBetweenShee
     return { units: 'mm', layers: [...layers.values()], entities };
 }
 
-export const toDxfKernel = (parts: SheetPart[], sheets: Sheets, gapBetweenSheets: number): string => writeDxf(sheetsDrawing(parts, sheets, gapBetweenSheets));
+export const toDxfKernel = (parts: SheetPart[], sheets: Sheets, gapBetweenSheets: number): string => {
+    const r = writeDxf(sheetsDrawing(parts, sheets, gapBetweenSheets));
+    if (!r.ok) throw new Error(`DXF not written: ${r.error.message}`);
+    return r.text;
+};

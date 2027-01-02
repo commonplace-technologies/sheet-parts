@@ -5,17 +5,16 @@
  * the rulings they are. A part the kernel does not build goes in as its
  * triangles, one flat face each, so it still hides what is behind it.
  */
-import { loadMesh, viewDrawing, viewStyles } from '@commonplace-technologies/kernel';
+import { loadModel, viewDrawing, viewStyles, type Model } from '@commonplace-technologies/kernel';
 import { kernelReady, partDocument } from './kernelBridge';
 import { vtx } from './mesh';
 import type { Result } from './pipeline';
 import type { V2, V3 } from './vec';
 
-type Mesh = Extract<Parameters<typeof viewDrawing>[0], readonly unknown[]>[number]['mesh'];
 type Drawing = ReturnType<typeof viewDrawing>;
 
 /** Per drawn part: its kernel meshes, and whether they are its exact faces (else its triangles). */
-export interface PartBodies { meshes: Mesh[]; exact: boolean }
+export interface PartBodies { meshes: Model[]; exact: boolean }
 
 /** A welded mesh document of flat triangle faces (`pos`, 9 numbers a triangle). */
 function triangleDocument(pos: ArrayLike<number>): object {
@@ -75,16 +74,16 @@ export async function partBodies(r: Result, tris: Float64Array[]): Promise<PartB
         if (q.flat && q.surface) {
             const holes = (q.glue ?? []).slice(1).map((g) => g.v.map((v) => vtx(r.top.mesh, v)));
             const pieces = q.members ?? [{ surface: q.surface, loop: q.outline.points.map((p) => p.p), flat: q.flat, holes }];
-            const meshes: Mesh[] = [];
+            const meshes: Model[] = [];
             for (const m of pieces) {
                 const made = partDocument(m.loop, m.flat, m.surface, 1, m.holes);
                 if ('reason' in made) break;
-                for (const doc of made.docs) { const l = loadMesh(doc); if (l.ok) meshes.push(l.mesh as Mesh); }
+                for (const doc of made.docs) { const l = loadModel(doc); if (l.ok) meshes.push(l.model); }
             }
             if (meshes.length && meshes.length >= pieces.length) return { meshes, exact: true };
         }
-        const l = tris[k]?.length ? loadMesh(triangleDocument(tris[k])) : null;
-        return { meshes: l?.ok ? [l.mesh as Mesh] : [], exact: false };
+        const l = tris[k]?.length ? loadModel(triangleDocument(tris[k])) : null;
+        return { meshes: l?.ok ? [l.model] : [], exact: false };
     });
 }
 
@@ -92,10 +91,10 @@ export type Show = 'color' | 'gray' | 'hidden';
 
 /** A kernel view of the parts as `show` says, looking along `dir`, fitted into a box `w` × `h` mm. */
 export function kernelView(bodies: PartBodies[], colors: string[], show: Show[], dir: V3, w: number, h: number): { drawing: Drawing; partOf: number[] } {
-    const list: { mesh: Mesh; ghost?: boolean }[] = [], partOf: number[] = [];
+    const list: { model: Model; ghost?: boolean }[] = [], partOf: number[] = [];
     bodies.forEach((b, k) => {
         if (show[k] === 'hidden') return;
-        for (const mesh of b.meshes) { list.push({ mesh, ...(show[k] === 'gray' ? { ghost: true } : {}) }); partOf.push(k); }
+        for (const model of b.meshes) { list.push({ model, ...(show[k] === 'gray' ? { ghost: true } : {}) }); partOf.push(k); }
     });
     const style = { ...viewStyles.technical, faces: 'authored' as const, hidden: 'omit' as const, vertexEmphasis: false };
     const drawing = viewDrawing(list, {

@@ -391,13 +391,13 @@ export const KERNEL_FIT = { on: false };
 function fromKernel(f: FittedSurface): Developable | null {
     if (f.kind === 'plane') { const n = [...f.normal] as V3; return { kind: 'plane', normal: n, d: dot(n, [...f.origin] as V3) }; }
     if (f.kind === 'cylinder') return { kind: 'cylinder', axis: [...f.axis] as V3, center: [...f.origin] as V3, radius: f.radius };
-    if (f.kind === 'cone') return { kind: 'cone', axis: [...f.axis] as V3, apex: [...f.apex] as V3, halfAngle: f.halfAngle };
+    if (f.kind === 'cone') return { kind: 'cone', axis: [...f.axis] as V3, apex: [...f.apex] as V3, halfAngle: (f.halfAngleDegrees * Math.PI) / 180 };
     return null;
 }
 function toKernel(s: Developable): FittedSurface {
     if (s.kind === 'plane') { const u = unit(cross(s.normal, Math.abs(s.normal[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])); const o: V3 = [s.normal[0] * s.d, s.normal[1] * s.d, s.normal[2] * s.d]; return { kind: 'plane', origin: o, normal: s.normal, uAxis: u, vAxis: cross(s.normal, u) }; }
     if (s.kind === 'cylinder') return { kind: 'cylinder', origin: s.center, axis: s.axis, radius: s.radius };
-    return { kind: 'cone', apex: s.apex, axis: s.axis, halfAngle: s.halfAngle };
+    return { kind: 'cone', apex: s.apex, axis: s.axis, halfAngleDegrees: (s.halfAngle * 180) / Math.PI };
 }
 
 /** {@link fitDevelopable} by the kernel's fitter: the best of plane, cylinder and cone by least squares, and its minimax fit when just over the target. */

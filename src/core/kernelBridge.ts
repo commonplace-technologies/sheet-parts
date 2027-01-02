@@ -2,7 +2,7 @@
  * Fitted parts through the Commonplace kernel: each part (`fitted.ts`)
  * becomes one exact kernel face, and the kernel's `unfold` lays it flat.
  *
- * The face is written as a kernel mesh document and read with `loadMesh`
+ * The face is written as a kernel mesh document and read with `loadModel`
  * (a part that turns past a third of a turn about its axis goes as strips),
  * which validates it:
  * - on a plane, a `planar` face bounded by straight edges;
@@ -14,7 +14,7 @@
  * Lengths go to the kernel in meters (its paper output reads 1 unit as
  * 1 m) and come back in model units.
  */
-import { kernelTessellation, loadKernel, loadMesh, unfold } from '@commonplace-technologies/kernel';
+import { loadKernel, loadModel, tessellate, unfold } from '@commonplace-technologies/kernel';
 import type { Developable } from './developable';
 import { kernelLog, logged } from './kernelLog';
 import { cross, dot, sub, unit, type V2, type V3 } from './vec';
@@ -426,9 +426,9 @@ export function kernelPieceNow(loop: V3[], flat: V2[], s: Developable, metersPer
     let apexAt: V2 | undefined;
     const ownPlaced: { src: Source; at: V2 }[] = [];
     for (const [d, doc] of made.docs.entries()) {
-        const read = logged('loadMesh', () => loadMesh(doc), (r) => (r.ok ? [true, `face read (${(doc as { mesh: { halfEdges: unknown[] } }).mesh.halfEdges.length / 2} edges)`] : [false, r.error.message]));
+        const read = logged('loadModel', () => loadModel(doc), (r) => (r.ok ? [true, `face read (${(doc as { mesh: { halfEdges: unknown[] } }).mesh.halfEdges.length / 2} edges)`] : [false, r.error.message]));
         if (!read.ok) return { ok: false, reason: `the kernel refused the face: ${read.error.message}` };
-        const laid = logged('unfold', () => unfold(read.mesh, ['f'], { exactOnly: true }), (r) => {
+        const laid = logged('unfold', () => unfold(read.model, ['f'], { exactOnly: true }), (r) => {
             const pc = r.islands[0]?.pieces[0];
             return pc ? [true, pc.exact ? 'exact' : `strain ${pc.strain.toExponential(1)}`] : [false, `refused: ${r.refused[0]?.code ?? 'no piece'}`];
         });
@@ -455,7 +455,7 @@ export function kernelPieceNow(loop: V3[], flat: V2[], s: Developable, metersPer
         }
         strain = Math.max(strain, piece.strain); exact &&= piece.exact;
         if (triangles) {
-            const t = logged('kernelTessellation', () => kernelTessellation(read.mesh).selectedFaceTriangles(new Set(['f'])), (r) => (r ? [true, `${r.length / 9} triangles`] : [false, 'no triangles']));
+            const t = logged('tessellate', () => tessellate(read.model).selectedFaceTriangles(new Set(['f'])), (r) => (r ? [true, `${r.length / 9} triangles`] : [false, 'no triangles']));
             if (t) for (const x of t) tris.push(x / k);
         }
     }
